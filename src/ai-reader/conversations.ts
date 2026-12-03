@@ -8,6 +8,7 @@ export interface Conversation {
   path: string;
   title: string;
   updated: number;
+  messageCount?: number;
 }
 interface RecordOnDisk extends Conversation {
   version: 1;
@@ -29,19 +30,30 @@ function catalogState(app: App, pluginId: string, value?: object) {
   }
 }
 
-// The homepage can render the last known catalog before the reader opens any files.
-export function cachedConversationMetadata(app: App, pluginId: string): Conversation[] | undefined {
+const emptyTitle = "新对话";
+
+function validHeader(item: Conversation | undefined, id: string): item is Conversation {
+  return item?.id === id && typeof item.path === "string" && typeof item.title === "string" &&
+    Number.isFinite(item.updated) && (item.messageCount === undefined ||
+      (Number.isSafeInteger(item.messageCount) && item.messageCount >= 0));
+}
+
+function hasMessages(item: Conversation) {
+  return item.messageCount === undefined ? item.title !== emptyTitle : item.messageCount > 0;
+}
+
+export function cachedConversationCatalog(app: App, pluginId: string) {
   try {
-    const cache = catalogState(app, pluginId)?.cache;
+    const state = catalogState(app, pluginId);
+    const cache = state?.cache;
     if (!cache || typeof cache !== "object" || Array.isArray(cache)) return undefined;
     const items: Conversation[] = [];
     for (const [id, entry] of Object.entries(cache)) {
       const item = (entry as {item?: Conversation})?.item;
-      if (item?.id !== id || typeof item.title !== "string" ||
-          typeof item.path !== "string" || !Number.isFinite(item.updated)) return undefined;
-      items.push(item);
+      if (!validHeader(item, id)) return undefined;
+      if (hasMessages(item)) items.push(item);
     }
-    return items;
+    return {items, lastId: typeof state.lastId === "string" ? state.lastId : ""};
   } catch { return undefined; }
 }
 
@@ -59,6 +71,7 @@ export class Conversations {
   private cache: Record<string, {mtime: number; size: number; item: Conversation}> = {};
   private queue: Promise<unknown> = Promise.resolve();
   private opening?: Promise<void>;
+  private selectedId?: string;
   lastId = "";
 
   constructor(private app: App, private pluginId: string) {
@@ -71,7 +84,11 @@ export class Conversations {
   }
 
   select(id: string) {
-    if (id !== this.lastId && this.items.has(id)) { this.lastId = id; this.saveState(); }
+    this.selectedId = id;
+    if (id !== this.lastId && this.items.has(id)) {
+      this.lastId = id;
+      this.catalogChanged();
+    }
   }
 
   recent(path?: string) {
@@ -100,7 +117,8 @@ export class Conversations {
       try {
         const stat = await a.stat(file);
         const cached = state?.cache?.[id];
-        const item = cached?.item?.id === id && stat && cached.mtime === stat.mtime && cached.size === stat.size
+        const item = validHeader(cached?.item, id) && (cached.item.messageCount !== undefined || hasMessages(cached.item)) &&
+          stat && cached.mtime === stat.mtime && cached.size === stat.size
           ? cached.item : this.metadata(await this.readRecord(id));
         return {id, item, stat};
       } catch (e) { this.report(file, e); }
@@ -113,20 +131,23 @@ export class Conversations {
       for (const entry of headers) {
         if (!entry) continue;
         const {id, item, stat} = entry;
-        this.items.set(id, item);
+        if (hasMessages(item)) this.items.set(id, item);
         if (stat) this.cache[id] = {mtime: stat.mtime, size: stat.size, item};
       }
     }
     await this.importLegacy();
+    if (!this.items.has(this.lastId)) this.lastId = this.recent()[0]?.id ?? "";
     this.catalogChanged();
   }
 
   private catalogChanged() {
     this.saveState();
-    this.app.workspace?.trigger(CONVERSATION_CATALOG_CHANGED, this.items);
+    this.app.workspace?.trigger(CONVERSATION_CATALOG_CHANGED, this.items, this.lastId);
   }
 
-  private metadata({id, path, title, updated}: Conversation) { return {id, path, title, updated}; }
+  private metadata({id, path, title, updated, messages}: RecordOnDisk) {
+    return {id, path, title, updated, messageCount: messages.length};
+  }
   private report(path: string, error: unknown) {
     console.error("AI Reader: conversation file", path, error);
     new Notice("无法读取对话：" + path.split("/").pop());
@@ -178,36 +199,47 @@ export class Conversations {
     return result;
   }
 
-  private async write(item: Conversation, messages: ChatMessage[]) {
+  private async write(item: Conversation, messages: ChatMessage[],
+                      changes: Partial<Pick<Conversation, "title" | "updated" | "path">> = {}) {
     const path = this.dir + "/" + item.id + ".json";
     const a = this.app.vault.adapter;
-    await a.write(path, JSON.stringify({...item, version: 1, messages}));
-    this.items.set(item.id, item);
-    const stat = await a.stat(path);
-    if (stat) this.cache[item.id] = {mtime: stat.mtime, size: stat.size, item};
+    const header = {...item, ...changes, messageCount: messages.length};
+    await a.write(path, JSON.stringify({...header, version: 1, messages}));
+    Object.assign(item, header);
+    if (messages.length) this.items.set(item.id, item);
+    else this.items.delete(item.id);
+    delete this.cache[item.id];
+    try {
+      const stat = await a.stat(path);
+      if (stat) this.cache[item.id] = {mtime: stat.mtime, size: stat.size, item};
+    } catch (error) { console.warn("AI Reader: conversation index stat failed", error); }
   }
 
-  save(item: Conversation, messages: ChatMessage[]) {
-    const snapshot = messages.slice();
+  save(item: Conversation, messages: ChatMessage[], mode: "activity" | "checkpoint" = "activity") {
+    const snapshot = structuredClone(messages);
     return this.enqueue(async () => {
-      item.title = titleFor(snapshot);
-      item.updated = Date.now();
-      await this.write(item, snapshot);
+      const title = titleFor(snapshot);
+      const bodyOnly = mode === "checkpoint" && this.items.has(item.id) &&
+        title === item.title && snapshot.length === item.messageCount;
+      await this.write(item, snapshot, {title, updated: bodyOnly ? item.updated : Date.now()});
+      // Partial text changes are durable without rebuilding the visible homepage.
+      // On a crash its cached stat will cause just this transcript to be checked again.
+      if (bodyOnly) return;
+      if (this.selectedId === item.id && snapshot.length) this.lastId = item.id;
+      else if (!this.items.has(this.lastId)) this.lastId = this.recent()[0]?.id ?? "";
       this.catalogChanged();
     });
   }
 
-  async rename(oldPath: string, newPath: string) {
+  async rename(oldPath: string, newPath: string, isFolder: boolean) {
+    if (!isFolder && !/\.(?:md|pdf)$/i.test(oldPath) && !/\.(?:md|pdf)$/i.test(newPath)) return;
     await this.ready();
     await this.enqueue(async () => {
       const affected = [...this.items.values()].filter(item => item.path === oldPath || item.path.startsWith(oldPath + "/"));
       if (!affected.length) return;
       for (const item of affected) {
         const {messages} = await this.readRecord(item.id);
-        const next = {...item, path: newPath + item.path.slice(oldPath.length)};
-        await this.write(next, messages);
-        Object.assign(item, next);
-        this.items.set(item.id, item);
+        await this.write(item, messages, {path: newPath + item.path.slice(oldPath.length)});
       }
       this.catalogChanged();
     });

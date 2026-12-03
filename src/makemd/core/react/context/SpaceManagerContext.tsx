@@ -1,8 +1,5 @@
 import { API, APISpaceManager } from "core/superstate/api";
-import {
-  linkContextRow,
-  propertyDependencies,
-} from "core/utils/contexts/linkContextRow";
+import { linkContextRows } from "core/utils/contexts/linkContextRow";
 import { formulas } from "core/utils/formula/formulas";
 import { Superstate } from "makemd-core";
 import i18n from "shared/i18n";
@@ -237,7 +234,6 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
         if (mkitSpaceData?.contextTables?.[schema]) {
           const table = mkitSpaceData.contextTables[schema];
 
-          // Apply linkContextRow for MKit data
           if (table.rows?.length && table.cols?.length) {
             // Use getPathsIndexMap and getContextsIndexMap from MKit context
             const pathsMap = mkitContext?.getPathsIndexMap
@@ -248,25 +244,18 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
               : new Map<string, ContextState>();
             const spacesMap = new IndexMap();
 
-            // Calculate dependencies once
-            const dependencies = propertyDependencies(table.cols);
-
             // Use superstate settings if available
             const settings = superstate?.settings || ({} as MakeMDSettings);
 
-            // Apply linkContextRow to each row
-            const processedRows = table.rows.map((row: any) =>
-              linkContextRow(
-                tableFormulas,
-                pathsMap,
-                contextsMap,
-                spacesMap,
-                row,
-                table.cols,
-                mkitSpaceData.pathState,
-                settings,
-                dependencies
-              )
+            const processedRows = linkContextRows(
+              tableFormulas,
+              pathsMap,
+              contextsMap,
+              spacesMap,
+              table.rows,
+              table.cols,
+              mkitSpaceData.pathState,
+              settings,
             );
 
             return {
@@ -283,7 +272,6 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
       if (superstate?.spaceManager) {
         const table = await superstate.spaceManager.readTable(path, schema);
 
-        // Apply linkContextRow for regular data using getPathsIndexMap
         if (table && table.rows?.length && table.cols?.length) {
           // Use getPathsIndexMap and getContextsIndexMap for consistent access
           const pathsMap = getPathsIndexMap();
@@ -291,19 +279,15 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
           const pathState = pathsMap.get(path);
 
           if (pathState) {
-            const dependencies = propertyDependencies(table.cols);
-            const processedRows = table.rows.map((row: any) =>
-              linkContextRow(
-                tableFormulas,
-                pathsMap,
-                contextsMap,
-                superstate.spacesMap || new IndexMap(),
-                row,
-                table.cols,
-                pathState,
-                superstate.settings || ({} as MakeMDSettings),
-                dependencies
-              )
+            const processedRows = linkContextRows(
+              tableFormulas,
+              pathsMap,
+              contextsMap,
+              superstate.spacesMap || new IndexMap(),
+              table.rows,
+              table.cols,
+              pathState,
+              superstate.settings || ({} as MakeMDSettings),
             );
 
             return {
@@ -1111,7 +1095,6 @@ export const MKitSpaceManagerProvider: React.FC<
       if (spaceData?.contextTables?.[schema]) {
         const table = spaceData.contextTables[schema];
 
-        // Apply linkContextRow to calculate formulas and aggregates
         if (table.rows?.length && table.cols?.length) {
           // Use getPathsIndexMap and getContextsIndexMap from MKit context
           const pathsMap = mkitContext?.getPathsIndexMap
@@ -1122,25 +1105,18 @@ export const MKitSpaceManagerProvider: React.FC<
             : new Map<string, ContextState>();
           const spacesMap = new IndexMap();
 
-          // Calculate dependencies once
-          const dependencies = propertyDependencies(table.cols);
-
           // Default settings (can be extended if needed)
           const settings: MakeMDSettings = {} as MakeMDSettings;
 
-          // Apply linkContextRow to each row
-          const processedRows = table.rows.map((row: any) =>
-            linkContextRow(
-              tableFormulas,
-              pathsMap,
-              contextsMap,
-              spacesMap,
-              row,
-              table.cols,
-              spaceData.pathState,
-              settings,
-              dependencies
-            )
+          const processedRows = linkContextRows(
+            tableFormulas,
+            pathsMap,
+            contextsMap,
+            spacesMap,
+            table.rows,
+            table.cols,
+            spaceData.pathState,
+            settings,
           );
 
           return {

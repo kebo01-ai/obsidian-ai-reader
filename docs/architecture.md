@@ -31,7 +31,7 @@ flowchart TD
 | 工作区偏好 | `<configDir>/plugins/ai-reader/data.json` 的顶层。首次启动且缺少工作区设置时从旧 `plugins/make-md/data.json` 导入已知键。编辑小工具偏好单列为 `editorTools`。[设置读写](../src/main.ts) |
 | 空间定义、数据和布局 | 空间数据子目录中的 `def.json` 描述空间。启用隐藏存储时，`context.mdb`、`views.mdb` 和 `commands.mdb` 也位于该子目录，分别承载上下文表、视图与命令。目录名可配置，当前库用 `.space`。[路径生成](../src/makemd/core/spaceManager/filesystemAdapter/spaceInfo.ts) · [MDB 路径选项](../src/makemd/core/utils/spaces/space.ts) |
 | 可重建索引 | Vault 内的 `.makemd/superstate.mdc` 和 `.makemd/fileCache.mdc` 用于恢复工作区状态和文件元数据。[文件缓存](../src/makemd/adapters/obsidian/filesystem/filesystem.ts) · [缓存持久化](../src/makemd/adapters/mdb/localCache/localCache.ts) |
-| AI 对话 | `<configDir>/plugins/ai-reader/conversations/<id>.json` 保存每段完整历史，设备本地的 `ai-reader:conversations-v1` 缓存目录和上次会话 ID。首页热图订阅目录变化。[会话存储](../src/ai-reader/conversations.ts) · [活动索引](../src/ai-reader/home-pulse-source.ts) |
+| AI 对话 | `<configDir>/plugins/ai-reader/conversations/<id>.json` 保存每段完整历史，设备本地的 `ai-reader:conversations-v1` 缓存目录和上次会话 ID。首页热图订阅有内容的会话，和侧栏共用上次选中的 ID。流式回答的中间保存只更新正文，避免触发热图重绘。[会话存储](../src/ai-reader/conversations.ts) · [活动索引](../src/ai-reader/home-pulse-source.ts) |
 
 在当前 Vault 的 2026-12-03 配置快照中，独立的 `make-md` 已卸载，`ai-reader` 和 Notebook Navigator 都已启用。工作台内的 `spacesEnabled`、`contextEnabled` 为真，`navigatorEnabled` 为假，所以空间与属性正常运行，日常文件导航仍由 Notebook Navigator 提供。两者可以跟随 Obsidian 的同一个文件，使用各自的索引与界面。下文启动表里的「Spaces 初始化完成」指的就是内置 Make.md 工作区完成初始化。
 
@@ -54,8 +54,9 @@ flowchart TD
 ## 用户操作的成本
 
 - **打开首页**　热图进入视口后，从 Obsidian 内存中的文件元数据取更新时间。首批排到下一个任务，最多处理 600 个文件，每 32 个检查一次 5 ms 时间预算，剩余批次交给空闲回调。首页与另一篇笔记同时展示热图，只枚举一次 Markdown 文件。热图表示各文件和会话最近一次更新的日期。
-- **打开空间**　批量计算成员时，路径只访问可能命中的父目录、显式链接和查询根，再计算相关动态条件。普通上下文任务减少发送给 Worker 的数据，公式任务保留计算所需上下文。Explorer 属性面板只查询列定义。笔记页头和完整表视图要显示行值，仍会计算 `Created` 等公式。[属性面板](../src/makemd/core/react/components/Explorer/PropertiesView.tsx)
-- **恢复对话**　恢复选中的会话仍需读取并解析完整 JSON。分页限制的是首屏 Markdown 渲染和 DOM 数量。首次建立目录最多同时检查四个会话文件，后续优先复用修改时间和大小匹配的缓存。
+- **打开空间**　批量计算成员时，路径只访问可能命中的父目录、显式链接和查询根，再计算相关动态条件。普通上下文任务减少发送给 Worker 的数据，公式任务保留计算所需上下文。Explorer 属性面板只查询列定义。笔记页头和完整表视图要显示行值，仍会计算 `Created` 等公式。同一次完整表读取按目标表和字段建立反向关系索引，计算结束即释放。阅读页的多个渲染分段共享一个页头，最后一个分段卸载时释放 React portal 和等待中的监听器。[属性面板](../src/makemd/core/react/components/Explorer/PropertiesView.tsx)
+- **恢复对话**　恢复选中的会话仍需读取并解析完整 JSON。分页限制的是首屏 Markdown 渲染和 DOM 数量。首次建立目录最多同时检查四个会话文件，后续优先复用修改时间和大小匹配的缓存。只有打开历史、使用阅读器、给来源文件或目录改名等相关操作才需要初始化会话目录。普通图片改名直接返回。
+- **研究证据**　Markdown 的公式、表格在解析时保留全文。模型先获得有长度上限的上下文，再按章节游标、表格或公式 ID 补读。新回答保存引用块类型、原文摘录和修订指纹；无法确认位置时，界面显示引用状态。通读标注将运行状态和已写入的 UID 存入发起会话，供恢复和撤销。[证据读取](../src/ai-reader/evidence.ts) · [引用定位](../src/ai-reader/citation-evidence.ts) · [批注运行](../src/ai-reader/annotation-run.ts)
 - **安装与加载**　桌面端继续分发 `main.js`、`styles.css`、`manifest.json` 三个文件。构建时压缩内嵌的 Worker 脚本和 SQLite WASM，首次使用时在本机解压。Worker 创建后立即释放临时 URL。[构建脚本](../esbuild.config.mjs)
 
 后续合入工具时，命令和视图入口可以在插件加载时注册，依赖的数据和运行时留给实际使用它的功能加载。比如，首页上的绘图入口可以直接打开 Vault 文件，一个只显示字段名的面板只需要表结构，另一个活动图表则可以订阅已有索引。纯视觉变化放在主题层即可。
@@ -89,6 +90,18 @@ flowchart TD
 | 同一批会话，已有目录缓存 | 11.97 ms | 8.61 ms |
 
 运行 `npm test` 后，可用 `node --expose-gc test/bench-workspace.cjs` 和 `node test/bench-reader.js --catalog` 复测专项基准。真实库的 iCloud 文件下载、其他插件以及首次模型响应时间未计入。桌面样本关闭了 Spaces 正文预览，开启预览后文件缓存初始化可能还要读取笔记正文。
+
+### 相对 `3adae0c` 的回归验证
+
+| 使用场景 | 评审版 | 本轮修复 |
+| --- | ---: | ---: |
+| 500×500 关系表，读取目标字段的次数 | 250,000 | 500 |
+| 500 个会话，首次把 PNG 改名，文件状态查询 / 正文读取 | 500 / 500 | 0 / 0 |
+| 打开、关闭 32 个阅读容器后，页头仍持有的 portal / 活跃订阅 | 32 / 32 | 0 / 0 |
+
+表中为隔离环境下的操作计数。可用 `npm test` 运行关系表、React 生命周期和会话目录的回归用例。[关系与页头测试](../test/makemd-regressions.tsx) · [会话目录测试](../test/conversations.js)
+
+另用同一个 397 篇 Markdown、20 个 Spaces 的隔离库，在 Obsidian 1.15.1 中交错启动两个版本，各五个全新进程。首页按钮可点击的中位数从 1,091 ms 到 1,073 ms，热图从 1,091 ms 到 1,073 ms，Spaces 就绪从 1,320 ms 到 1,303 ms。首页按钮的新旧范围分别为 1,048–1,100 ms 和 1,017–1,131 ms，各组测量均有重叠，未观察到明显启动回退。
 
 ## 维护边界
 

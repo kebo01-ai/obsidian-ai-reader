@@ -26,12 +26,18 @@ export async function saveConversationToNote(app: App, source: TFile, hist: Chat
   const footer = "\n\n<small>— AI Reader · " + (model || "") + " · " + new Date().toLocaleString() + "</small>\n";
   const body = convoToMarkdown(hist) + footer;
 
-  const existing = app.vault.getAbstractFileByPath(targetPath);
-  if (existing instanceof TFile) {
-    const old = await app.vault.read(existing);
-    await app.vault.modify(existing, old + "\n\n---\n\n" + body);
-    return existing;
+  let target = app.vault.getAbstractFileByPath(targetPath);
+  if (!target) {
+    const header = "# AI Reader — [[" + base + "]]\n\n";
+    try {
+      return await app.vault.create(targetPath, header + body);
+    } catch (error) {
+      // Another pane may have created the same export while create was pending.
+      target = app.vault.getAbstractFileByPath(targetPath);
+      if (!(target instanceof TFile)) throw error;
+    }
   }
-  const header = "# AI Reader — [[" + base + "]]\n\n";
-  return await app.vault.create(targetPath, header + body);
+  if (!(target instanceof TFile)) throw new Error("导出位置已有同名文件夹：" + targetPath);
+  await app.vault.process(target, current => current + "\n\n---\n\n" + body);
+  return target;
 }

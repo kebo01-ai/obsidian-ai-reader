@@ -4,6 +4,7 @@ class Dummy {}
 module.exports = {
   editorLivePreviewField: require("@codemirror/state").StateField.define({create: () => true, update: value => value}),
   Platform: {isMobile: false},
+  loadPdfJs: () => globalThis.fixtureLoadPdfJs(),
   requestUrl: async options => globalThis.fixtureRequestUrl?.(options) ?? { status: 200, text: "{}" },
   parseYaml: require("js-yaml").load,
   ButtonComponent: class {

@@ -11,8 +11,9 @@ export class ConversationPicker extends SuggestModal<Conversation> {
     this.setPlaceholder("搜索话题或文档名…");
     this.emptyStateText = "没有匹配的对话";
     if (path) {
-      const scope = this.modalEl.createEl("button", {text: "仅当前文档", cls: "air-history-filter"});
+      const scope = this.modalEl.createEl("button", {text: "仅 " + path.split("/").pop(), cls: "air-history-filter"});
       scope.title = path;
+      scope.setAttr("aria-label", "仅显示 " + path + " 的对话");
       this.resultContainerEl.before(scope);
       scope.setAttr("aria-pressed", "false");
       scope.onclick = () => {

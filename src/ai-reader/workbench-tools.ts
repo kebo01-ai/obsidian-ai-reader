@@ -1,4 +1,5 @@
 import { App, FuzzySuggestModal, type FuzzyMatch, Notice, SuggestModal, TFile, renderMatches, setIcon } from "obsidian";
+import { BlinkMode } from "shared/types/blink";
 import type MakeMDPlugin from "../main";
 import { FILE_TREE_VIEW_TYPE } from "../makemd/adapters/obsidian/ui/navigator/viewTypes";
 import { openHomepage } from "./homepage";
@@ -62,6 +63,12 @@ class WorkbenchTools extends SuggestModal<Tool> {
         await workspace.getLeaf("tab").openFile(file);
       }},
       {label: "浏览空间", detail: "Spaces", icon: "folders", run: async () => {
+        if (!this.host.superstate.settings.navigatorEnabled) {
+          this.host.quickOpen(this.host.superstate, BlinkMode.OpenSpaces, path => {
+            void this.host.openPath(workspace.getLeaf("tab"), path).catch(() => new Notice("空间打开失败"));
+          });
+          return;
+        }
         await this.host.openFileTreeLeaf(false);
         const leaf = workspace.getLeavesOfType(FILE_TREE_VIEW_TYPE)[0];
         if (leaf) await workspace.revealLeaf(leaf);

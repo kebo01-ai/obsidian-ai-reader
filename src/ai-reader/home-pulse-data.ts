@@ -11,7 +11,7 @@ export class PulseIndex {
   private noteDays = new Map<TFile, number>();
   private notes = new Map<number, Set<TFile>>();
   private chats = new Map<number, Conversation[]>();
-  latest?: Conversation;
+  resume?: Conversation;
 
   updateNote(file: TFile, removed = false) {
     const oldDay = this.noteDays.get(file);
@@ -33,18 +33,21 @@ export class PulseIndex {
     return true;
   }
 
-  setConversations(records: Iterable<Conversation>) {
+  setConversations(records: Iterable<Conversation>, lastId?: string) {
     this.chats.clear();
-    this.latest = undefined;
+    this.resume = undefined;
+    let latest: Conversation | undefined;
     for (const record of records) {
       const day = dayNumber(new Date(record.updated));
       if (!Number.isFinite(day)) continue;
       const bucket = this.chats.get(day) ?? [];
       bucket.push(record);
       this.chats.set(day, bucket);
-      if (!this.latest || record.updated > this.latest.updated ||
-          (record.updated === this.latest.updated && record.id < this.latest.id)) this.latest = record;
+      if (record.id === lastId) this.resume = record;
+      if (!latest || record.updated > latest.updated ||
+          (record.updated === latest.updated && record.id < latest.id)) latest = record;
     }
+    this.resume ??= latest;
   }
 
   notesOn(day: number): Iterable<TFile> { return this.notes.get(day) ?? []; }

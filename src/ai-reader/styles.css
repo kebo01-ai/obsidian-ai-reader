@@ -102,14 +102,16 @@
 
 /* citation badge */
 .air-ref { display: inline-block; margin: 0 2px; padding: 0 6px; font-size: 10px; font-weight: 600; line-height: 15px; border-radius: 4px; background: var(--air-bubble); color: var(--text-accent); font-variant-numeric: tabular-nums; cursor: pointer; text-decoration: none; vertical-align: baseline; position: relative; top: -1px; }
+.air-ref-unresolved { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .air-ref:hover { background: var(--mk-ui-background-reverse); color: var(--mk-ui-text-reverse); }
 
 /* apply buttons */
 .air-apply { display: inline-block; margin: 2px 3px; padding: 1px 9px; font-size: 11px; line-height: 17px; border-radius: 4px; border: 1px solid var(--mk-ui-border); color: var(--air-accent); background: transparent; cursor: pointer; text-decoration: none; vertical-align: middle; white-space: nowrap; }
 .air-apply:hover { background: var(--mk-ui-background-reverse); color: var(--mk-ui-text-reverse); border-style: solid; }
 .air-apply-done { border: 1px solid var(--mk-ui-text-primary); background: var(--mk-ui-background-selected); color: var(--mk-ui-text-primary); }
-.air-apply-del { margin-inline-start: 7px; padding-inline-start: 7px; border-inline-start: 1px solid currentColor; opacity: .85; }
-.air-apply-del:hover { opacity: 1; font-weight: 700; }
+.air-chat-msgs button.air-apply, .air-chat-msgs button.air-apply-del { height: auto; min-height: 0; box-shadow: none; }
+button.air-apply-del { margin-inline: 1px 3px; padding: 1px 6px; font-size: 11px; line-height: 17px; color: var(--text-muted); background: transparent; vertical-align: middle; }
+button.air-apply-del:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
 .air-figbtn { background: var(--mk-ui-background-selected); }
 
 .air-modelmenu { position: absolute; left: 6px; right: 6px; bottom: calc(100% - 4px); z-index: 20; background: var(--air-surface); color: var(--text-normal); border: 1px solid var(--air-border); border-radius: var(--mk-ui-radius-medium); box-shadow: var(--mk-shadow-menu); padding: 8px; display: flex; flex-direction: column; gap: 6px; }

@@ -47,12 +47,15 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   await require("./home-pulse")(m);
   await require("./editing-toolbar")(m);
   await require("./conversations").run(m);
+  await require("./workbench-actions")(m);
   await require("./chat")(m);
   await require("./editor-media")(m);
   await require("./callouts-and-images")(m);
   await require("./consolidated-reading")(m);
   await require("./local-reader-settings")(m);
   await require("./reader-architecture")(m);
+  await require("./research-evidence")(m);
+  await require("./annotation-runs")(m);
   require("./editor-tools")(m.registerEditorTools);
 
   // ---- block extraction ----
@@ -179,6 +182,7 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
 
   // ---- tool body + schemas ----
   const tools = m.toolSchemas("chat");
+  ok(!tools.some(t => t.function.name === "highlight"), "a new tool context offers only read access by default");
   ok(tools[0].type === "function" && tools[0].function.name === "list_sections", "chat tool schema shape");
   ok(m.toolSchemas("anthropic")[0].input_schema != null, "anthropic tool schema uses input_schema");
   ok(m.toolSchemas("responses")[0].name === "list_sections", "responses tool schema flat");

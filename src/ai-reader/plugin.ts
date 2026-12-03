@@ -1,11 +1,11 @@
 import { ConversationPicker } from "./conversation-picker";
-import { App, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { App, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import { AIReaderSettings, DEFAULT_SETTINGS, ChatMessage } from "../types";
 import { LLM } from "../llm";
 import { Annotator } from "../annotate";
 import type { PdfAnnotator } from "../pdf-annotate";
 import { MarkdownBlocks } from "./markdown-blocks";
-import { Conversations } from "./conversations";
+import { Conversation, Conversations } from "./conversations";
 import { Persist } from "../persist";
 import { AIReaderView, VIEW_TYPE } from "../view";
 import { AIReaderSettingTab } from "../settings";
@@ -52,6 +52,7 @@ export default class AIReaderPlugin {
   markdownBlocks!: MarkdownBlocks;
   private disposed = false;
   histSummary = new Map<string, {count: number; text: string}>();
+  unsentConversations = new WeakMap<TFile, Conversation>();
   drafts = new Map<string, {text: string; quote: string}>();
   deepRead = false;
 
@@ -71,7 +72,7 @@ export default class AIReaderPlugin {
 
     this.conversations = new Conversations(this.app, this.manifest.id);
     this.host.registerEvent(this.app.vault.on("rename", (file, old) => {
-      void this.conversations.rename(old, file.path).catch(e => new Notice("更新对话来源失败：" + e.message));
+      void this.conversations.rename(old, file.path, file instanceof TFolder).catch(e => new Notice("更新对话来源失败：" + e.message));
     }));
     this.markdownBlocks = new MarkdownBlocks(this.app.vault, this.persist);
     this.host.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new AIReaderView(leaf, this));
@@ -94,7 +95,7 @@ export default class AIReaderPlugin {
     };
     documentCommand("ask-document", "问这篇文档");
     documentCommand("summarize", "总结当前文档", view => view.send("请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", {broad: true}));
-    documentCommand("agent-annotate", "通读并标注全文", view => view.agentAnnotate());
+    documentCommand("agent-annotate", "阅读并标注文档", view => view.agentAnnotate());
     this.host.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (file instanceof TFile && ["md","pdf"].includes(file.extension)) {
         menu.addItem(i => i.setTitle("问这篇文档").setIcon("bot").onClick(() => this.activateView(file)));

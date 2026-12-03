@@ -45,7 +45,31 @@ export interface Block {
   pageLabel: string;   // display label ("?" when unknown)
 }
 
+export interface CitationEvidence {
+  revision: string;
+  anchors: {id: number; type: BlockType; quote: string; hash: string; unique: boolean}[];
+}
+
+export interface AnnotationRun {
+  status: "running" | "completed" | "partial" | "cancelled" | "interrupted" | "failed";
+  sectionsRead: number;
+  sectionsTotal: number;
+  pagesRead: number;
+  blocksRead: number;
+  blocksTotal: number;
+  figuresRead: number;
+  figuresTotal: number;
+  applied: AppliedAnnotation[];
+  evidence?: CitationEvidence;
+  undone?: boolean;
+  reason?: string;
+}
+
 export interface ChatMessage {
+  annotationRun?: AnnotationRun;
+  evidence?: CitationEvidence;
+  turnState?: "pending" | "failed" | "stopped";
+  turnError?: string;
   role: "user" | "assistant" | "system" | "tool";
   content: any;        // string, or array (vision / anthropic tool parts)
   // anthropic/responses tool-turn plumbing:

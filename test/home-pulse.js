@@ -15,7 +15,7 @@ module.exports = async ({PulseIndex, dayNumber, HomeActivity, HomePulseSource, T
   assert.equal(calendar.days.at(-3).count, 3);
   assert.equal(calendar.days.at(-1).count, 0);
   assert.equal(calendar.offset, (new Date(2026, 7, 5).getDay() + 6) % 7);
-  assert.equal(pulse.latest.id, "1");
+  assert.equal(pulse.resume.id, "1");
   assert.equal(calendar.latestDay, today - 2);
   pulse.updateNote(file, true);
   assert.deepEqual([...pulse.notesOn(today - 2)], []);
@@ -102,6 +102,11 @@ module.exports = async ({PulseIndex, dayNumber, HomeActivity, HomePulseSource, T
     assert.match(find(".air-pulse-detail").textContent, /A chat/);
     find(".air-pulse-resume").click();
     assert.equal(opened, "chat-1");
+    handlers.get("ai-reader:catalog-changed")(records, "chat-2");
+    await new Promise(r => setTimeout(r, 160));
+    assert.match(find(".air-pulse-resume").textContent, /B chat/);
+    find(".air-pulse-resume").click();
+    assert.equal(opened, "chat-2");
     assert.match(cells()[0].getAttribute("aria-label"), /0 段对话/);
     // Drill into a week that only the year range contains. Recover the exact date, note and conversation.
     find('[aria-label="图表类型"] button:last-child').click();

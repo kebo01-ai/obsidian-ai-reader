@@ -120,7 +120,7 @@ export class HomeActivity extends MarkdownRenderChild {
     const footer = card.createDiv("air-pulse-footer");
     this.resume = footer.createEl("button", {cls: "air-pulse-resume", attr: {type: "button"}});
     this.resume.hidden = true;
-    this.resume.onclick = () => { if (this.index.latest) this.openChat(this.index.latest); };
+    this.resume.onclick = () => { if (this.index.resume) this.openChat(this.index.resume); };
     const history = footer.createEl("button", {cls: "air-pulse-history", attr: {type: "button"}});
     history.createSpan({text: "全部对话"});
     setIcon(history.createSpan(), "arrow-up-right");
@@ -131,7 +131,7 @@ export class HomeActivity extends MarkdownRenderChild {
       try {
         await reader.openHistory();
         if (!this.closed && !this.hasCatalog) {
-          this.source.setConversations(reader.conversations.items.values());
+          this.source.setConversations(reader.conversations.items.values(), reader.conversations.lastId);
         }
       }
       catch { new Notice("读取对话记录失败"); }
@@ -213,7 +213,7 @@ export class HomeActivity extends MarkdownRenderChild {
       this.drawCalendar(data);
       this.drawDetails();
     }
-    const latest = this.index.latest;
+    const latest = this.index.resume;
     if (latest) {
       const title = chatTitle(latest);
       this.resume.empty();

@@ -8,13 +8,16 @@
  * wikilink), then replaced with real elements afterwards. */
 import { App, Component, MarkdownRenderer } from "obsidian";
 import { Block } from "./types";
-import { indexBlocks, locLabel } from "./source";
+import { figKind, indexBlocks, locLabel } from "./source";
 
 export interface RenderCtx {
   app: App;
   component: Component;
   sourcePath: string;
   blocks: Block[];
+  references?: Map<number, Block>;
+  unresolvedLabel?: string;
+  unresolvedQuote?: (id: number) => string | undefined;
   onNavigate: (b: Block) => void;
   onApply: (b: Block, kind: "hl" | "note", comment: string, btn: HTMLElement) => void;
   onFig: (b: Block) => void;
@@ -27,15 +30,16 @@ const TOKEN_RE = /\[\[(hl|note|fig):B?(\d+)(?:\|([^\]]*))?\]\]|\[B\d+(?:\s*[,，
 
 export interface Token { kind: "dir" | "cite"; dir?: "hl" | "note" | "fig"; id?: number; comment?: string; ids?: number[]; }
 
-// Pure: replace our tokens with private-use placeholders and return the mapping.
-// Exported so it can be unit-tested without a DOM.
+export function mapTokens(text: string, replace: (token: Token) => string): string {
+  return (text || "").replace(TOKEN_RE, (m, dir, id, comment) => replace(dir
+    ? {kind: "dir", dir, id: Number(id), comment: comment || ""}
+    : {kind: "cite", ids: (m.match(/\d+/g) || []).map(Number)}));
+}
+
 export function maskTokens(text: string): { masked: string; tokens: Token[] } {
   const tokens: Token[] = [];
-  const masked = (text || "").replace(TOKEN_RE, (m, dir, id, comment) => {
-    let tok: Token;
-    if (dir) tok = { kind: "dir", dir, id: Number(id), comment: comment || "" };
-    else tok = { kind: "cite", ids: (m.match(/\d+/g) || []).map(Number) };
-    tokens.push(tok);
+  const masked = mapTokens(text, token => {
+    tokens.push(token);
     return PH_OPEN + (tokens.length - 1) + PH_CLOSE;
   });
   return { masked, tokens };
@@ -51,7 +55,7 @@ export async function renderAssistant(container: HTMLElement, text: string, ctx:
 }
 
 function swapPlaceholders(root: HTMLElement, tokens: Token[], ctx: RenderCtx) {
-  const byId = indexBlocks(ctx.blocks);
+  const byId = ctx.references ?? indexBlocks(ctx.blocks);
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const targets: Text[] = [];
@@ -74,12 +78,19 @@ function swapPlaceholders(root: HTMLElement, tokens: Token[], ctx: RenderCtx) {
 
 function appendToken(frag: DocumentFragment, tok: Token, byId: Map<number, Block>, ctx: RenderCtx) {
   const doc = (frag as any).ownerDocument || document;
+  const unresolved = (id: number) => {
+    const span = doc.createElement("span");
+    span.className = "air-ref-unresolved";
+    const quote = ctx.unresolvedQuote?.(id);
+    if (quote) span.title = quote;
+    span.textContent = "[B" + id + " · " + (ctx.unresolvedLabel || "引用不可用") + "]";
+    frag.appendChild(span);
+  };
   if (tok.kind === "cite") {
-    let any = false;
-    for (const id of tok.ids || []) {
+    for (const [i, id] of (tok.ids || []).entries()) {
+      if (i) frag.appendChild(doc.createTextNode(" "));
       const b = byId.get(id);
-      if (!b) continue;
-      if (any) frag.appendChild(doc.createTextNode(" "));
+      if (!b) { unresolved(id); continue; }
       const badge = doc.createElement("a");
       badge.className = "air-ref";
       badge.setAttr("role", "button");
@@ -89,27 +100,23 @@ function appendToken(frag: DocumentFragment, tok: Token, byId: Map<number, Block
       badge.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ctx.onNavigate(b); } };
       if (ctx.onPreview) { badge.onmouseenter = (e) => ctx.onPreview!(b, e as MouseEvent); badge.onmouseleave = () => ctx.onPreviewOut && ctx.onPreviewOut(); }
       frag.appendChild(badge);
-      any = true;
     }
-    if (!any) frag.appendChild(doc.createTextNode("[B" + (tok.ids || []).join(",") + "]"));
     return;
   }
   const b = byId.get(tok.id as number);
-  if (!b) return;
+  if (!b) { unresolved(tok.id!); return; }
   if (tok.dir === "fig") { frag.appendChild(makeFigButton(b, ctx, doc)); return; }
   frag.appendChild(makeApplyButton(b, tok.dir as "hl" | "note", tok.comment || "", ctx, doc));
 }
 
 function makeApplyButton(block: Block, kind: "hl" | "note", comment: string, ctx: RenderCtx, doc: Document): HTMLElement {
-  const btn = doc.createElement("a");
+  const btn = doc.createElement("button");
   btn.className = "air-apply";
-  btn.setAttr("role", "button");
-  btn.setAttr("tabindex", "0");
+  btn.type = "button";
   const base = (kind === "note" ? "应用批注 " : "应用划线 ") + locLabel(block);
   btn.textContent = base;
   btn.title = (comment ? comment + "\n\n" : "") + block.text.slice(0, 160);
   btn.onclick = (e) => { e.preventDefault(); ctx.onApply(block, kind, comment, btn); };
-  btn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); btn.click(); } };
   return btn;
 }
 
@@ -118,8 +125,8 @@ function makeFigButton(block: Block, ctx: RenderCtx, doc: Document): HTMLElement
   btn.className = "air-apply air-figbtn";
   btn.setAttr("role", "button");
   btn.setAttr("tabindex", "0");
-  btn.textContent = "查看图表 " + locLabel(block);
-  btn.title = "把该图交给多模态模型识图";
+  btn.textContent = "解读" + figKind(block.type) + " " + locLabel(block);
+  btn.title = block.type === "image" ? "结合上下文解读图片" : "读取原文并结合上下文解读";
   btn.onclick = (e) => { e.preventDefault(); ctx.onFig(block); };
   btn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ctx.onFig(block); } };
   return btn;

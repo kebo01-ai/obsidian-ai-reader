@@ -15,30 +15,51 @@ export function tokenize(s: string): string[] {
 
 const lineOf = (b: Block) => "[B" + b.id + " " + locLabel(b) + "] " + b.text;
 
-// Full/broad context: sequential blocks until the char budget.
-export function buildContext(blocks: Block[], maxChars: number): string {
-  const lines: string[] = []; let total = 0;
-  for (const b of blocks) {
-    if (b.type === "image" || b.type === "math") continue;
-    const line = lineOf(b);
-    if (total + line.length > maxChars) break;
-    lines.push(line); total += line.length + 1;
+// Reserve a small part of the initial prompt for evidence IDs; the tools return
+// the verbatim block outside the initial budget when the user asks for it.
+function broadContext(blocks: Block[], maxChars: number, includeTail: boolean): string {
+  const budget = Math.max(0, maxChars);
+  const figures = figIndex(blocks, Math.floor(budget / 5));
+  const available = budget - figures.length;
+  const text = blocks.filter(b => b.type !== "image" && b.text);
+  let size = -1;
+  for (const block of text) {
+    size += lineOf(block).length + 1;
+    if (size > available) break;
   }
-  return lines.join("\n") + figIndex(blocks);
+  if (size <= available) return text.map(lineOf).join("\n") + figures;
+  const separator = "\n…（可用 read_section 继续读原文）…\n";
+  const tail = includeTail && available > 2 * separator.length;
+  const headBudget = tail ? Math.floor((available - separator.length) * 0.6) : available;
+  const head: string[] = [];
+  let remaining = headBudget;
+  for (const b of text) {
+    const line = lineOf(b);
+    head.push(line.slice(0, remaining));
+    remaining -= line.length + 1;
+    if (remaining <= 0) break;
+  }
+  if (!tail) return head.join("\n") + figures;
+  remaining = available - headBudget - separator.length;
+  const end: string[] = [];
+  for (let i = text.length - 1; i >= 0 && remaining > 0; i--) {
+    const line = lineOf(text[i]);
+    if (line.length <= remaining) end.push(line);
+    else {
+      const tag = `[B${text[i].id} ${locLabel(text[i])}] …`;
+      if (remaining > tag.length) end.push(tag + text[i].text.slice(-(remaining - tag.length)));
+    }
+    remaining -= line.length + 1;
+  }
+  return head.join("\n") + separator + end.reverse().join("\n") + figures;
 }
 
-// Broad context that survives long papers: whole body if it fits, else head+tail.
+export function buildContext(blocks: Block[], maxChars: number): string {
+  return broadContext(blocks, maxChars, false);
+}
+
 export function buildContextBounded(blocks: Block[], maxChars: number): string {
-  const text = (blocks || []).filter((b) => b.type !== "image" && b.type !== "math" && b.text);
-  const all = text.map(lineOf);
-  const sum = all.reduce((s, l) => s + l.length + 1, 0);
-  if (sum <= maxChars) return all.join("\n") + figIndex(blocks);
-  const headBudget = Math.floor(maxChars * 0.6), tailBudget = maxChars - headBudget;
-  const head: string[] = []; let ht = 0;
-  for (const b of text) { const l = lineOf(b); if (ht + l.length > headBudget) break; head.push(l); ht += l.length + 1; }
-  const tail: string[] = []; let tt = 0;
-  for (let i = text.length - 1; i >= 0; i--) { const l = lineOf(text[i]); if (tt + l.length > tailBudget) break; tail.unshift(l); tt += l.length + 1; }
-  return head.join("\n") + "\n\n…（中间内容略，可在对话中追问细节）…\n\n" + tail.join("\n") + figIndex(blocks);
+  return broadContext(blocks, maxChars, true);
 }
 
 // Block arrays represent document revisions. The index is released with its revision.
@@ -51,7 +72,7 @@ function indexFor(blocks: Block[]) {
   const terms = new Map<string, Posting[]>();
   let documents = 0;
   blocks.forEach((block, position) => {
-    if (!block.text || block.type === "image" || block.type === "math") return;
+    if (!block.text || block.type === "image") return;
     documents++;
     for (const word of tokenize(block.text)) {
       let postings = terms.get(word);
@@ -85,7 +106,7 @@ export function buildRetrievedContext(blocks: Block[], query: string, maxChars: 
   let remaining = Math.max(0, maxChars);
   const include = (position: number) => {
     const b = blocks[position];
-    if (!b?.text || b.type === "image" || b.type === "math" || chosen.has(position)) return;
+    if (!b?.text || b.type === "image" || chosen.has(position)) return;
     let line = lineOf(b);
     const available = remaining - (chosen.size ? 1 : 0);
     if (line.length > available) {

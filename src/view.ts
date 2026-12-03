@@ -1,15 +1,17 @@
+import { executeAnnotationRun, annotationSummary, annotationRunTitle } from "./ai-reader/annotation-run";
 import { Component, Menu, Modal, setIcon, ItemView, MarkdownView, Notice, requestUrl, TFile, WorkspaceLeaf } from "obsidian";
 import type AIReaderPlugin from "./ai-reader/plugin";
 import { Conversation } from "./ai-reader/conversations";
 import { ConversationPicker } from "./ai-reader/conversation-picker";
+import { captureEvidence, historyForModel, resolveEvidence } from "./ai-reader/citation-evidence";
 import { StreamPreview } from "./ai-reader/stream-preview";
 import { watchComposerLayout } from "./ai-reader/composer-layout";
-import { AppliedAnnotation, Block, ChatMessage } from "./types";
-import { buildSections, figKind, locLabel, hasLoc, indexBlocks } from "./source";
+import { AnnotationRun, AppliedAnnotation, Block, ChatMessage, CitationEvidence } from "./types";
+import { buildSections, figKind, locLabel, hasLoc, indexBlocks, parseMarkdownBlocks } from "./source";
 import { buildContextBounded, buildRetrievedContext } from "./retrieval";
-import { renderAssistant, RenderCtx } from "./render";
+import { renderAssistant } from "./render";
 import { toolSchemas, execTool, ToolCtx, ToolBlockSpec } from "./agent";
-import { ApplyItem, CATEGORY_LABELS, colorForCategory } from "./annotate";
+import { annotationTextRange, ApplyItem, CATEGORY_LABELS, colorForCategory } from "./annotate";
 import type { PdfSource } from "./pdf-annotate";
 import { isPdfView, extractPdfBlocks, extractStoredPdf, pdfGoToPage } from "./pdf";
 import { saveConversationToNote } from "./notes";
@@ -18,7 +20,7 @@ import { webSearch, webFetch } from "./websearch";
 export const VIEW_TYPE = "ai-reader-view";
 const HISTORY_PAGE_SIZE = 24;
 
-interface SourceDoc { kind: "md" | "pdf"; file: TFile; path: string; blocks: Block[] | null; pdfDigest?: string; }
+interface SourceDoc { kind: "md" | "pdf"; file: TFile; path: string; blocks: Block[] | null; pdfDigest?: string; pdfStamp?: string; pdfChanged?: number; }
 
 const PRESETS = [
   { label: "总结全文", q: "请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", broad: true },
@@ -95,6 +97,7 @@ export class AIReaderView extends ItemView {
     this.registerEvent(this.app.vault.on("rename", () => {
       if (this.source && this.session) {
         this.source.path = this.source.file.path;
+        if (!this.plugin.conversations.items.has(this.session.id)) this.session.path = this.source.path;
         this.updateSourceHeader(this.source);
       }
     }));
@@ -102,8 +105,9 @@ export class AIReaderView extends ItemView {
       if (this.session && this.source?.file === file) void this.showSession(this.session, true);
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (this.source?.kind !== "md" || file.path !== this.source.path) return;
+      if (!this.source || file !== this.source.file) return;
       this.source.blocks = null;
+      if (this.source.kind === "pdf") this.source.pdfChanged = (this.source.pdfChanged ?? 0) + 1;
       this.updateSourceHeader(this.source, "文档已更新");
     }));
     await this.refresh();
@@ -233,7 +237,7 @@ export class AIReaderView extends ItemView {
     this.iconButton(this.presetsEl, "list-plus", "阅读工具和快捷提问");
     this.presetsEl.onclick = () => {
       const menu = new Menu();
-      menu.addItem(i => i.setTitle("通读并标注全文").setIcon("highlighter").onClick(() => this.agentAnnotate()));
+      menu.addItem(i => i.setTitle(annotationRunTitle(this.plugin.deepRead)).setIcon("highlighter").onClick(() => this.agentAnnotate()));
       menu.addSeparator();
       for (const preset of PRESETS) menu.addItem(i => i.setTitle(preset.label).onClick(() => this.send(preset.q, preset)));
       this.showMenu(menu, this.presetsEl);
@@ -406,7 +410,7 @@ export class AIReaderView extends ItemView {
     if (!["md", "pdf"].includes(file.extension)) return;
     const serial = ++this.selection;
     if (file.path === this.source?.path && !this.historyFailed && (!fresh ||
-        (!this.streaming && !this.inputEl.value && !this.quote && this.plugin.chatStore.get(this.session!.id)?.length === 0))) {
+        (!this.streaming && !this.inputEl.value && !this.quote && !this.plugin.chatStore.get(this.session!.id)?.length))) {
       await this.restoring;
       this.inputEl.focus();
       return;
@@ -415,9 +419,9 @@ export class AIReaderView extends ItemView {
     await store.ready();
     if (this.closed || serial !== this.selection) return;
     const existing = fresh ? undefined : store.recent(file.path)[0];
-    const item = existing ?? store.draft(file.path);
-    if (!existing) await store.save(item, []);
-    if (this.closed || serial !== this.selection) return;
+    const draft = fresh ? undefined : this.plugin.unsentConversations.get(file);
+    const item = draft && !store.items.has(draft.id) && this.plugin.drafts.has(draft.id) ? draft : existing ?? draft ?? store.draft(file.path);
+    if (!store.items.has(item.id)) this.plugin.unsentConversations.set(file, item);
     await this.showSession(item);
   }
 
@@ -476,25 +480,31 @@ export class AIReaderView extends ItemView {
     if (!hist) {
       const saved = await this.plugin.conversations.messages(item);
       hist = this.plugin.chatStore.get(id) ?? saved;
-      this.plugin.chatStore.set(id, hist);
+      if (hist.length) this.plugin.chatStore.set(id, hist);
     }
     if (this.sourceEpoch === epoch && !this.closed) await this.renderHistory(hist);
   }
 
-  private async ensureBlocks(source = this.source): Promise<Block[]> {
+  private async ensureBlocks(source = this.source, fromVault = false): Promise<Block[]> {
     if (!source) throw new Error("没有活动文档");
-    if (source.kind === "pdf" && source.blocks?.length) return source.blocks;
+    const stamp = source.file.stat.mtime + ":" + source.file.stat.size;
+    if (source.kind === "pdf" && source.pdfStamp === stamp && source.blocks?.length) return source.blocks;
     let blocks: Block[];
     if (source.kind === "md") {
       blocks = await this.plugin.markdownBlocks.get(source.file);
     } else {
       if (this.source === source) this.setStatus("正在读取文档…", "busy");
-      const viewer = this.pdfLeaf(source.file)?.view;
-      const isCurrent = () => this.source === source && !this.closed;
+      const generation = source.pdfChanged;
+      // A visible PDF.js viewer can still hold its previous bytes after a vault edit.
+      const viewer = !fromVault && generation === undefined && !source.pdfStamp && this.pdfLeaf(source.file)?.view;
+      const isCurrent = () => this.source === source && !this.closed && source.pdfChanged === generation &&
+        stamp === source.file.stat.mtime + ":" + source.file.stat.size;
       const pdf = viewer ? await extractPdfBlocks(viewer, isCurrent) :
         await extractStoredPdf(await this.app.vault.readBinary(source.file), isCurrent);
+      if (!isCurrent()) throw new Error("PDF 在读取时已变化，请重试。");
       blocks = pdf.blocks;
       source.pdfDigest = pdf.digest;
+      source.pdfStamp = stamp;
     }
     if (!blocks.length) throw new Error("无法提取结构化文本。");
     source.blocks = blocks;
@@ -532,18 +542,22 @@ export class AIReaderView extends ItemView {
     const epoch = this.sourceEpoch;
     const start = Math.max(0, end - HISTORY_PAGE_SIZE);
     const page = hist.slice(start, end);
-    if (source && !source.blocks && page.some(m => m.role === "assistant" && /\[\[?(?:B\d|hl:|note:|fig:)/.test(String(m.content)))) {
-      try { await this.ensureBlocks(source); } catch { /* The viewer may still be loading. */ }
+    if (source && !source.blocks && page.some(m => m.evidence?.anchors?.length)) {
+      try { await this.ensureBlocks(source, true); } catch { /* Keep the answer readable if its source is unavailable. */ }
     }
     if (this.closed || this.sourceEpoch !== epoch) return;
     const turns = this.msgsEl.ownerDocument.createElement("div");
-    const renders: {bubble: HTMLElement; content: string}[] = [];
+    const renders: {bubble: HTMLElement; message: ChatMessage}[] = [];
     for (const [offset, message] of page.entries()) {
       const content = String(message.content);
       if (message.role === "user") this.appendUser(content, turns);
       else if (message.role === "assistant") {
         const {msg, bubble} = this.appendAssistant(turns);
-        renders.push({bubble, content});
+        if (message.annotationRun) {
+          this.restoreAnnotationRun(msg, bubble, source, message);
+          continue;
+        }
+        renders.push({bubble, message});
         let question: string | null = null;
         if (start + offset === hist.length - 1) {
           question = "";
@@ -551,7 +565,7 @@ export class AIReaderView extends ItemView {
             if (hist[i].role === "user") { question = String(hist[i].content); break; }
           }
         }
-        this.addActions(msg, content, question, source);
+        this.addActions(msg, content, question, source, message);
       }
     }
     const nodes = Array.from(turns.children);
@@ -579,9 +593,9 @@ export class AIReaderView extends ItemView {
     // Render the visible end first. Stop scheduling work when the document changes.
     const renderNext = async () => {
       while (!this.closed && this.sourceEpoch === epoch && renders.length) {
-        const {bubble, content} = renders.pop();
+        const {bubble, message} = renders.pop();
         if (!this.msgsEl.contains(bubble)) return;
-        await this.renderInto(bubble, content, source);
+        await this.renderInto(bubble, String(message.content), source, message);
       }
     };
     await Promise.all(Array.from({length: Math.min(4, renders.length)}, renderNext));
@@ -614,24 +628,40 @@ export class AIReaderView extends ItemView {
     }
   }
 
-  private renderCtx(source: SourceDoc | null, owner: Component): Omit<RenderCtx, "sourcePath" | "blocks"> {
-    return {
-      app: this.app, component: owner,
-      onNavigate: (b) => { if (this.source === source) void this.navigateTo(b); },
-      onApply: (b, kind, comment, btn) => { if (source) void this.applyFromButton(source, b, kind, comment, btn); },
-      onFig: (b) => { if (this.source === source) void this.explainFigure(b); },
-      onPreview: (b, ev) => this.showPreview(b, ev),
-      onPreviewOut: () => (this.previewEl.style.display = "none"),
-    };
-  }
-  private async renderInto(bubble: HTMLElement, text: string, source = this.source) {
+  private async renderInto(bubble: HTMLElement, text: string, source = this.source, message?: ChatMessage) {
     if (this.closed || source !== this.source) return;
+    const blocks = source?.blocks;
+    const evidence = message ? message.evidence : captureEvidence(text, blocks, source?.pdfDigest);
+    const references = resolveEvidence(evidence, blocks, source?.pdfDigest);
+    const original = new Map([...references].map(([id, block]) => [block, id]));
+    const checked = async (block: Block, action: (verified: Block) => void) => {
+      try {
+        if (!source || this.source !== source || this.closed) return;
+        const latest = await this.ensureBlocks(source);
+        if (this.source !== source || this.closed) return;
+        const verified = latest === blocks ? block : resolveEvidence(evidence, latest, source.pdfDigest).get(original.get(block)!);
+        if (verified) action(verified);
+        else new Notice("原文已更改，无法确认这条引用的位置。");
+      } catch (e) { new Notice("无法定位原文：" + e.message); }
+    };
+    const verify = (block: Block) => (current: Block[]) => resolveEvidence(evidence, current).get(original.get(block)!);
+    const go = (block: Block) => void checked(block, b => void this.navigateTo(b, undefined, verify(block)));
     this.renderOwners.get(bubble)?.unload();
     const owner = new Component();
     owner.load();
     this.renderOwners.set(bubble, owner);
     try {
-      await renderAssistant(bubble, text, {sourcePath: source?.path ?? "", blocks: source?.blocks ?? [], ...this.renderCtx(source, owner)});
+      await renderAssistant(bubble, text, {
+        app: this.app, component: owner, sourcePath: source?.path ?? "", blocks: blocks ?? [], references,
+        unresolvedLabel: evidence ? "原文待核对" : "缺少来源快照",
+        unresolvedQuote: id => evidence?.anchors?.find(a => a.id === id)?.quote,
+        onNavigate: go, onFig: b => void checked(b, verified => void this.explainFigure(verified)),
+        onApply: (b, kind, comment, btn) => void checked(b, verified =>
+          void this.applyFromButton(source!, verified, kind, comment, btn, () => go(b),
+            verify(b))),
+        onPreview: (b, ev) => this.showPreview(b, ev),
+        onPreviewOut: () => (this.previewEl.style.display = "none"),
+      });
     } catch (error) {
       if (this.renderOwners.get(bubble) !== owner) return;
       owner.unload();
@@ -641,17 +671,24 @@ export class AIReaderView extends ItemView {
     }
   }
 
-  private addActions(msg: HTMLElement, fullText: string, question: string | null, source = this.source) {
+  private addActions(msg: HTMLElement, fullText: string, question: string | null, source = this.source, message?: ChatMessage) {
+    if (message?.turnState) {
+      const status = message.turnState === "failed" ? "回答中断 · " + (message.turnError || "请求失败")
+        : message.turnState === "pending" ? "上次生成中断" : "已停止生成";
+      msg.createDiv({cls: "air-meta", text: status});
+    }
     const row = msg.createDiv("air-actions");
     const mk = (label: string) => row.createEl("button", { cls: "air-action", text: label });
-    const copy = mk("复制");
-    copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(fullText); copy.setText("已复制"); }
-      catch { copy.setText("复制失败"); }
-      setTimeout(() => copy.setText("复制"), 1200);
-    };
+    if (fullText) {
+      const copy = mk("复制");
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(fullText); copy.setText("已复制"); }
+        catch { copy.setText("复制失败"); }
+        setTimeout(() => copy.setText("复制"), 1200);
+      };
+    }
     if (question && source) {
-      const retry = mk("重新生成");
+      const retry = mk(message?.turnState ? "重试" : "重新生成");
       retry.addClass("air-regen");
       retry.onclick = () => {
         if (source !== this.source || msg !== this.msgsEl.lastElementChild) return;
@@ -660,18 +697,18 @@ export class AIReaderView extends ItemView {
       };
     }
     const dCount = new Set(Array.from(fullText.matchAll(/\[\[(?:hl|note):B?(\d+)/g), (m) => m[1])).size;
-    if (dCount > 0 && source) {
+    if (dCount > 0 && source && message?.evidence?.anchors?.length) {
       const applyAll = mk("应用全部标注 (" + dCount + ")");
       applyAll.onclick = async () => {
         if ((applyAll as any)._busy) return; (applyAll as any)._busy = true; applyAll.setText("应用中…");
         try {
-          const n = await this.autoApplyDirectives(source, fullText);
+          const n = await this.autoApplyDirectives(source, fullText, message.evidence);
           applyAll.setText(n ? "已应用 " + n + " 处" : "没有新增标注");
         } catch (e: any) { applyAll.setText("失败：" + e.message); }
         finally { (applyAll as any)._busy = false; }
       };
     }
-    if (question !== null && source) {
+    if (question !== null && source && !message?.turnState) {
       const follow = row.createEl("button", {cls: "air-action air-followups", text: "追问"});
       follow.setAttr("aria-haspopup", "menu");
       setIcon(follow.createSpan(), "chevron-down");
@@ -702,7 +739,8 @@ export class AIReaderView extends ItemView {
     if (this.streaming || this.restoring || this.historyFailed || !this.requireKey()) return;
     const source = this.source;
     const epoch = this.sourceEpoch;
-    const id = this.session!.id;
+    const item = this.session!;
+    const id = item.id;
     let hist = this.plugin.chatStore.get(id); if (!hist) { hist = []; this.plugin.chatStore.set(id, hist); }
 
     if (opts.replace && (hist.at(-1)?.role !== "assistant" || hist.at(-2)?.content !== text)) return;
@@ -719,33 +757,60 @@ export class AIReaderView extends ItemView {
     const current = () => this.source === source && this.sourceEpoch === epoch;
     const stopped = () => !current() || this.cancel;
     const ensureCurrent = () => { if (stopped()) throw new Error("已停止"); };
-    const commit = (answer: string) => {
+    const prior = opts.replace ? hist.at(-1) : undefined;
+    const slot = opts.replace ? hist.length - 1 : hist.length + 1;
+    if (!opts.replace) hist.push({role: "user", content: text}, {role: "assistant", content: "", turnState: "pending"});
+    let blocks: Block[] = [], digest: string | undefined;
+    const response = (content: string, turnState?: ChatMessage["turnState"], turnError?: string): ChatMessage =>
+      ({role: "assistant", content, evidence: captureEvidence(content, blocks, digest), turnState, turnError});
+    let checkpoint: ReturnType<typeof setTimeout>, checkpointWrite: Promise<void> | undefined;
+    let persisted: Promise<void>;
+    const commit = (message: ChatMessage) => {
+      clearTimeout(checkpoint);
+      committed = true;
+      hist[slot] = message;
       if (opts.replace) {
-        hist.splice(-1, 1, {role: "assistant", content: answer});
         this.releaseRenders(opts.replace);
         opts.replace.remove();
-      } else {
-        hist.push({role: "user", content: text}, {role: "assistant", content: answer});
       }
-      committed = true;
-      void this.saveHistory(hist);
+      persisted = this.saveHistory(hist, item);
+    };
+    const savePartial = () => {
+      if (checkpoint || checkpointWrite || (prior && !prior.turnState)) return;
+      checkpoint = setTimeout(() => {
+        checkpoint = undefined;
+        if (!current() || committed || !partial.trim()) return;
+        hist[slot] = response(partial, "pending");
+        checkpointWrite = this.saveHistory(hist, item, "checkpoint").finally(() => { checkpointWrite = undefined; });
+      }, 4000);
     };
     this.interruptTurn = () => {
-      if (!committed && !opts.replace) commit((partial.trim() ? partial + "\n\n" : "") + "（已停止生成）");
+      clearTimeout(checkpoint);
+      if (!committed && (!prior || (prior.turnState && partial.trim()))) commit(response(partial, "stopped"));
     };
     try {
-      const blocks = await this.ensureBlocks(source);
+      if (!opts.replace || prior?.turnState) {
+        await this.plugin.conversations.save(item, hist);
+        ensureCurrent();
+        this.titleText.setText(item.title);
+      }
+      blocks = await this.ensureBlocks(source);
+      digest = source.pdfDigest;
       ensureCurrent();
       this.updateSourceHeader(source);
-      let ctx = opts.broad ? buildContextBounded(blocks, this.maxChars()) : buildRetrievedContext(blocks, text, this.maxChars());
+      const budget = this.maxChars();
+      let extra = "";
+      const prepend = (part: string) => { extra = (part + "\n\n" + extra).slice(0, Math.floor(budget / 2)); };
       if (opts.annos && source.kind === "md") {
         const ua = await this.plugin.annotator.getUserAnnotations(source.file);
         ensureCurrent();
-        if (ua.length) ctx = "【用户在笔记中的高亮与批注】（优先结合这些回答）：\n" + ua.join("\n") + "\n\n——\n\n正文：\n" + ctx;
+        if (ua.length) prepend("【用户在笔记中的高亮与批注】\n" + ua.join("\n"));
         else this.setStatus("这篇笔记还没有你的高亮/批注。", "muted");
       }
-      if (opts.withFigures) { this.setStatus("正在识读图表…", "busy"); try { const fd = await this.figureDigest(2, source, stopped); if (fd) ctx = fd + "——\n\n正文：\n" + ctx; } catch (e) {} }
+      if (opts.withFigures) { this.setStatus("正在识读图表…", "busy"); try { const fd = await this.figureDigest(2, source, stopped); if (fd) prepend(fd); } catch (e) {} }
       ensureCurrent();
+      const remaining = budget - extra.length;
+      const ctx = extra + (opts.broad ? buildContextBounded(blocks, remaining) : buildRetrievedContext(blocks, text, remaining));
       meta.ctxChars = ctx.length;
       this.setStatus("生成中…", "busy");
       const sumNote = await this.compactHistory(id, contextHistory);
@@ -755,14 +820,15 @@ export class AIReaderView extends ItemView {
         ? "需要文档之外的背景、最新进展、术语或相关工作时，可用 web_search 联网搜索、web_fetch 抓取网页正文。"
         : "需要抓取某个网页正文时可用 web_fetch。";
       const toolNote = "\n\n上面的正文可能是节选。你可以调用工具查阅更多内容：list_sections 看章节结构；read_section 读取某一章拿到每句 id；list_figures 列出图表；view_figure 识读某张图/表；" +
-        (source.kind === "md" ? "highlight 高亮某个句子 id（给 category 和一句话 reason）。" : "") + webNote +
+        webNote +
         (deep ? "【深读模式】回答前请主动用 list_sections + read_section 读取所有相关章节，并对相关图/表 view_figure。" : "当注入正文不足以准确回答、或涉及具体数据/图表时，请主动调用 read_section / view_figure 查阅后再答；普通问题可直接作答。");
       const sys = this.plugin.llm.systemPrompt(ctx, this.lang()) + toolNote + (sumNote ? "\n\n【早期对话要点】\n" + sumNote : "");
-      const messages: ChatMessage[] = [{ role: "system", content: sys }, ...contextHistory.slice(sumNote ? this.plugin.histSummary.get(id)?.count ?? 0 : -20)];
+      const messages: ChatMessage[] = [{ role: "system", content: sys }, ...contextHistory.slice(sumNote ? this.plugin.histSummary.get(id)?.count ?? 0 : -20)
+        .filter(m => m.content).map(m => historyForModel(m, blocks, digest))];
       messages.push({ role: "user", content: text });
 
       const fmt = this.plugin.llm.fmt();
-      const tools = toolSchemas(fmt, { serper: this.serperOn(), highlight: source.kind === "md" });
+      const tools = toolSchemas(fmt, { serper: this.serperOn(), highlight: false });
       let tc: ToolCtx | undefined;
       let trace: ReturnType<AIReaderView["createToolTrace"]>;
       let answerEl = bubble.createDiv("air-answer");
@@ -774,17 +840,18 @@ export class AIReaderView extends ItemView {
         const res = await this.plugin.llm.streamAnswer(messages, tools, delta => {
           if (stopped()) return;
           partial += delta;
+          savePartial();
           preview.push(delta);
         }, stopped, meta, controller.signal).finally(() => preview.dispose());
         ensureCurrent();
         if (res.calls && res.calls.length && !this.cancel) {
           tc ??= this.buildToolCtx(source, blocks);
           this.plugin.llm.pushAssistantToolTurn(fmt, messages, { text: res.text, calls: res.calls });
-          trace ??= this.createToolTrace(bubble);
+          trace ??= this.createToolTrace(bubble, blocks, digest);
           if (res.text?.trim()) {
             turnEl.addClass("air-tool-thought");
             trace.body.appendChild(turnEl);
-            await this.renderInto(turnEl, res.text, source);
+            await this.renderInto(turnEl, res.text, source, response(res.text));
             ensureCurrent();
           } else {
             turnEl.remove();
@@ -810,48 +877,41 @@ export class AIReaderView extends ItemView {
       bubble.removeClass("air-streaming");
       ensureCurrent();
       if (!full.trim()) throw new Error("模型没有返回正文。");
-      await this.renderInto(answerEl, full, source);
+      const answer = response(full);
+      commit(answer);
+      if (answer.evidence && !source.blocks) {
+        try { await this.ensureBlocks(source); } catch { /* The saved quote remains available. */ }
+      }
+      await this.renderInto(answerEl, full, source, answer);
       ensureCurrent();
-      commit(full);
-      this.addActions(msg, full, text, source);
+      this.addActions(msg, full, text, source, answer);
       this.addMetaLine(msg, meta, full);
-      if (tc?.run.keys.length) this.renderAgentSummary(bubble, source, tc);
       this.setStatus("");
       if (opts.autoApply) {
-        const n = await this.autoApplyDirectives(source, full);
+        const n = await this.autoApplyDirectives(source, full, answer.evidence);
         if (current()) this.setStatus(n ? "已自动高亮 " + n + " 处。" : "未识别到可高亮的句子。");
       }
     } catch (e: any) {
       if (!current()) return;
       bubble.removeClass("air-streaming");
       if (committed) {
-        this.setStatus("回答已保存，后续操作失败 · " + (e.message || e), "error");
-      } else if (opts.replace) {
+        this.setStatus("回答已生成，后续操作失败 · " + (e.message || e), "error");
+      } else if (prior && (!prior.turnState || !partial.trim())) {
         this.releaseRenders(msg);
         msg.remove();
-        this.setStatus(this.cancel ? "已停止，保留原回答。" : "重新生成失败 · " + (e.message || e), this.cancel ? "muted" : "error");
-      } else if (this.cancel && partial.trim()) {
-        const answer = partial + "\n\n（已停止生成）";
-        this.releaseRenders(bubble);
-        await this.renderInto(bubble, answer, source);
-        if (!current()) return;
-        commit(answer);
-        this.addActions(msg, answer, text, source);
-        this.setStatus("已停止。");
+        this.setStatus(this.cancel ? "已停止，保留原回答。" : "重试失败 · " + (e.message || e), this.cancel ? "muted" : "error");
       } else {
+        const answer = response(partial, this.cancel ? "stopped" : "failed", this.cancel ? undefined : String(e.message || e));
+        commit(answer);
         this.releaseRenders(bubble);
-        bubble.setText(this.cancel ? "已停止生成。" : "回答失败 · " + (e.message || e));
-        const retry = msg.createEl("button", {cls: "air-action", text: "重试"});
-        retry.onclick = () => {
-          if (this.streaming || !current() || !this.requireKey()) return;
-          msg.previousElementSibling?.remove();
-          this.releaseRenders(msg);
-          msg.remove();
-          void this.send(text, opts);
-        };
+        await this.renderInto(bubble, partial, source, answer);
+        if (!current()) return;
+        this.addActions(msg, partial, text, source, answer);
         this.setStatus("");
       }
     } finally {
+      clearTimeout(checkpoint);
+      await persisted;
       if (current()) {
         this.interruptTurn = undefined;
         this.controller = undefined;
@@ -871,15 +931,17 @@ export class AIReaderView extends ItemView {
   }
 
   // --------------------------------------------------------------- tool ctx
-  private buildToolCtx(source: SourceDoc, blocks: Block[]): ToolCtx {
+  private buildToolCtx(source: SourceDoc, blocks: Block[], allowWrite = false): ToolCtx {
     const byId = indexBlocks(blocks);
     return {
       sections: buildSections(blocks), byId, blocks,
-      run: { keys: [], applied: [] }, tally: {}, reads: 0,
-      highlight: async (block, cat, reason) => {
-        const [result] = await this.applyAnnotations(source, [{ block, comment: reason, category: cat }]);
+      reads: 0,
+      highlight: allowWrite ? async (block, cat, reason) => {
+        const evidence = source.kind === "md" ? captureEvidence(`[B${block.id}]`, blocks) : undefined;
+        const verifyBlock = evidence ? (snapshot: Block[]) => resolveEvidence(evidence, snapshot).get(block.id) : undefined;
+        const [result] = await this.applyAnnotations(source, [{block, comment: reason, category: cat, verifyBlock}]);
         return result ?? null;
-      },
+      } : undefined,
       viewFigure: async (block) => {
         const uri = await this.figureDataURI(block, source);
         const vm = this.plugin.llm.buildVisionMessages(this.plugin.llm.fmt(), this.lang(), "请详细描述这张" + figKind(block.type) + "展示的内容、坐标轴/变量、关键趋势与结论。", uri);
@@ -892,7 +954,8 @@ export class AIReaderView extends ItemView {
   }
   private serperOn(): boolean { return !!(this.plugin.settings.serperKey || "").trim(); }
 
-  private createToolTrace(parent: HTMLElement) {
+  private createToolTrace(parent: HTMLElement, blocks: Block[], digest?: string) {
+    const source = this.source;
     const trace = parent.createEl("details", {cls: "air-trace"});
     const summary = trace.createEl("summary", {cls: "air-trace-summary"});
     const label = summary.createSpan({text: "查阅过程"});
@@ -914,130 +977,163 @@ export class AIReaderView extends ItemView {
       if (r.brief) header.createSpan({cls: "air-tool-brief", text: r.brief});
       if (r.outcome) header.createSpan({cls: "air-tool-outcome", text: r.outcome});
       if (r.bodyText) row.createDiv({cls: "air-tool-body", text: r.bodyText});
-      else if (r.jumpId != null) header.onclick = () => {
-        const block = this.source?.blocks && indexBlocks(this.source.blocks).get(r.jumpId);
-        if (block) void this.navigateTo(block);
-      };
+      else if (r.jumpId != null && source) {
+        const id = r.jumpId, block = indexBlocks(blocks).get(id);
+        const evidence = captureEvidence("[B" + id + "]", blocks, digest);
+        header.onclick = async () => {
+          try {
+            if (!block || source !== this.source) return;
+            if (source.kind === "md" && r.annotationId) { await this.navigateTo(block, r.annotationId); return; }
+            const verify = (current: Block[]) => resolveEvidence(evidence, current, source.pdfDigest).get(id);
+            const target = verify(await this.ensureBlocks(source));
+            if (source !== this.source) return;
+            if (target) await this.navigateTo(target, undefined, verify);
+            else new Notice("原文已变化，无法确认这条记录的位置。");
+          } catch (e) { new Notice("无法定位原文：" + e.message); }
+        };
+      }
     }};
   }
 
   // ----------------------------------------------- agentic read & annotate
   async agentAnnotate() {
-    if (!this.source) { new Notice("打开一篇笔记或 PDF 再运行。"); return; }
-    if (this.restoring || this.streaming || !this.requireKey()) return;
-    const deep = this.plugin.deepRead;
-    const MAX_TURNS = deep ? 80 : 30, MAX_ANN = deep ? 120 : 60, MAX_READS = deep ? 200 : 40;
-    const source = this.source;
+    const source = this.source, item = this.session;
+    if (!source || !item) { new Notice("打开一篇笔记或 PDF 再运行。"); return; }
+    if (this.restoring || this.historyFailed || this.streaming || !this.requireKey()) return;
+
     const epoch = this.sourceEpoch;
+    const current = () => !this.closed && this.sourceEpoch === epoch && this.session === item;
+    const controller = this.controller = new AbortController();
     this.streaming = true; this.cancel = false; this.updateSendButton();
-    let tc: ToolCtx;
+    const deep = this.plugin.deepRead;
+    const question = annotationRunTitle(deep);
+    const run: AnnotationRun = {status: "running", sectionsRead: 0, sectionsTotal: 0, pagesRead: 0, blocksRead: 0, blocksTotal: 0,
+      figuresRead: 0, figuresTotal: 0, applied: []};
+    const message: ChatMessage = {role: "assistant", content: "", annotationRun: run};
+    const history = this.plugin.chatStore.get(item.id) ?? [];
+    this.plugin.chatStore.set(item.id, history);
+    history.push({role: "user", content: question}, message);
+    this.appendUser(question);
+    const {msg, bubble} = this.appendAssistant();
+    const headline = bubble.createDiv({cls: "air-agent-sum", text: "正在读取原文…"});
+    const checkpoint = async () => {
+      message.content = annotationSummary(run);
+      // A user may have cleared this chat while a previous write was settling.
+      const latest = this.plugin.chatStore.get(item.id);
+      if (!latest?.includes(message)) return;
+      await this.plugin.conversations.save(item, latest, run.status === "running" ? "checkpoint" : "activity");
+      if (current()) { this.plugin.conversations.select(item.id); this.titleText.setText(item.title); }
+    };
+    this.interruptTurn = () => {
+      if (run.status !== "running") return;
+      run.status = "interrupted";
+      controller.abort();
+      void checkpoint().catch(e => new Notice("标注记录保存失败：" + e.message));
+    };
     try {
+      // Persist the run before the model can write anything to the source.
+      await checkpoint();
+      if (controller.signal.aborted) return;
       const blocks = await this.ensureBlocks(source);
-      if (this.source !== source) return;
-      if (this.cancel) throw new Error("已停止。");
-      tc = this.buildToolCtx(source, blocks);
-      if (!tc.sections.length) throw new Error("无法提取正文结构。");
-    } catch (e: any) {
-      if (this.source === source) {
-        this.streaming = false;
-        this.updateSendButton();
-        this.setStatus(String(e.message || e), this.cancel ? "muted" : "error");
+      if (controller.signal.aborted) return;
+      const ctx = this.buildToolCtx(source, blocks, true);
+      const trace = this.createToolTrace(bubble, blocks, source.pdfDigest);
+      this.setStatus("正在阅读并标注…", "busy");
+      await executeAnnotationRun(run, ctx, this.plugin.llm, {
+        language: this.lang(), deep, signal: controller.signal, digest: source.pdfDigest,
+        checkpoint, trace: step => {
+          if (current() && !controller.signal.aborted) {
+            trace.append(step); headline.setText(annotationSummary(run)); this.scrollLatest();
+          }
+        }
+      });
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        run.status = run.pagesRead || run.figuresRead || run.applied.length ? "partial" : "failed";
+        run.reason = String(e.message || e);
       }
-      return;
+    } finally {
+      if (controller.signal.aborted && run.status === "running") run.status = "cancelled";
+      try { await checkpoint(); }
+      catch (e) { new Notice("标注记录保存失败：" + e.message); }
+      if (current()) {
+        headline.setText(annotationSummary(run));
+        this.renderAgentSummary(bubble, source, message);
+        this.setStatus(message.content, run.status === "failed" ? "error" : run.status === "completed" ? "ok" : "muted");
+        this.streaming = false; this.controller = undefined; this.interruptTurn = undefined;
+        this.updateSendButton(); this.scrollLatest();
+      }
     }
-    const lang = this.lang(); const fmt = this.plugin.llm.fmt();
-
-    this.appendUser("AI 通读并标注全文");
-    const { bubble } = this.appendAssistant();
-    const headline = bubble.createDiv({ cls: "air-agent-sum", text: "正在阅读并标注…" });
-    const trace = this.createToolTrace(bubble);
-
-    let steps = 0;
-    const setHead = () => headline.setText("阅读并标注中… 第 " + steps + " 步 · 已标注 " + tc.run.keys.length + " 处");
-
-    const sys = "你是论文精读助手，用" + lang + "工作。任务：通读这篇文档，并在文档里高亮关键句、加简短批注。\n" +
-      "工具：list_sections 看章节结构；read_section 读你选的章节拿到每句 id；highlight 高亮某个句子 id 并给类别和一句话理由；list_figures 列出图表；view_figure 识读图/表。" +
-      (this.serperOn() ? "需要核对背景、术语或相关工作时，可用 web_search 联网搜索、web_fetch 抓取网页。\n" : "需要抓取网页正文时可用 web_fetch。\n") +
-      "流程：先 list_sections；再对值得读的章节逐个 read_section；对真正关键的句子调用 highlight（每节通常 2-6 句，精选，避免过度标注）；覆盖重要章节后调用 finish 结束。\n" +
-      (deep ? "【深读模式】务必遍历所有章节（对每个 section 都 read_section），并对每张图/表 view_figure。\n" : "") +
-      "类别只能是 contribution / method / result / limitation / keyterm。highlight 的 id 必须来自 read_section 返回的 id。";
-    const messages: ChatMessage[] = [{ role: "system", content: sys }, { role: "user", content: deep ? "请深读本文档（遍历所有章节 + 看所有图表）并标注关键句。先 list_sections。" : "请通读本文档并标注关键句。先 list_sections。" }];
-    const tools = toolSchemas(fmt, { serper: this.serperOn() });
-
-    try {
-      let finished = false, nudged = false;
-      for (let turn = 0; turn < MAX_TURNS && !finished; turn++) {
-        if (this.cancel || this.source !== source || this.sourceEpoch !== epoch) break;
-        if (tc.run.keys.length >= MAX_ANN) { trace.append({ label: "提示", outcome: "已达标注上限" }); break; }
-        this.setStatus("阅读中… 第 " + (turn + 1) + " 步", "busy");
-        let parsed;
-        try { parsed = await this.plugin.llm.toolTurn(messages, tools); }
-        catch (e: any) { trace.append({ label: "请求失败", outcome: String(e.message || e).slice(0, 80) }); break; }
-        if (!parsed.calls.length) {
-          if (!nudged && tc.run.keys.length === 0) { nudged = true; this.plugin.llm.pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：先 list_sections，再 read_section，然后 highlight 关键句，最后 finish。" }); continue; }
-          if (parsed.text) await this.renderInto(trace.body.createDiv("air-tool-thought"), parsed.text, source);
-          break;
-        }
-        this.plugin.llm.pushAssistantToolTurn(fmt, messages, parsed);
-        const results: { id: string; name: string; output: string }[] = [];
-        for (const call of parsed.calls) {
-          if (this.cancel || this.source !== source) break;
-          steps++; setHead();
-          if (call.name === "read_section" && tc.reads >= MAX_READS) { results.push({ id: call.id, name: call.name, output: JSON.stringify({ error: "read limit reached" }) }); continue; }
-          const r = await execTool(tc, call);
-          if (this.source !== source || this.sourceEpoch !== epoch) break;
-          trace.append(r.render);
-          results.push({ id: call.id, name: call.name, output: r.output });
-          if (r.finish) finished = true;
-          if (tc.run.keys.length >= MAX_ANN) break;
-        }
-        this.plugin.llm.pushToolResults(fmt, messages, results);
-        if (this.source !== source) return;
-        setHead(); this.scrollLatest();
-      }
-      if (this.source !== source || this.sourceEpoch !== epoch) return;
-      headline.setText((this.cancel ? "已停止，" : "") + "本次共标注 " + tc.run.keys.length + " 处");
-      this.renderAgentSummary(bubble, source, tc);
-      this.setStatus(this.cancel ? "已停止。" : "完成，已标注 " + tc.run.keys.length + " 处。", this.cancel ? "muted" : "ok");
-    } catch (e: any) { headline.setText("出错：" + (e.message || e)); }
-    finally { if (this.source === source) { this.streaming = false; this.updateSendButton(); } }
   }
 
-  private renderAgentSummary(bubble: HTMLElement, source: SourceDoc, tc: ToolCtx) {
+  private restoreAnnotationRun(_msg: HTMLElement, bubble: HTMLElement, source: SourceDoc | null, message: ChatMessage) {
+    const run = message.annotationRun!;
+    // A process exit can leave the last durable checkpoint in a running state.
+    const stored = run.status === "running" ? {...run, status: "interrupted" as const} : run;
+    bubble.createDiv({cls: "air-agent-sum", text: annotationSummary(stored)});
+    this.renderAgentSummary(bubble, source, message);
+  }
+
+  private renderAgentSummary(bubble: HTMLElement, source: SourceDoc | null, message: ChatMessage) {
+    const run = message.annotationRun!;
+    if (!run.applied.length) return;
     const legend = bubble.createDiv("air-agent-legend");
-    for (const cat of ["contribution", "method", "result", "limitation", "keyterm"]) {
-      if (!tc.tally[cat]) continue;
-      const item = legend.createSpan({ cls: "air-agent-legenditem", text: (CATEGORY_LABELS[cat] || cat) + " " + tc.tally[cat] });
+    for (const [cat, label] of Object.entries(CATEGORY_LABELS)) {
+      const count = run.applied.filter(a => a.category === cat).length;
+      if (!count) continue;
+      const item = legend.createSpan({cls: "air-agent-legenditem", text: label + " " + count});
       item.style.borderBottom = "2px solid " + colorForCategory(cat);
     }
-    if (!tc.run.keys.length) return;
-    const btn = bubble.createEl("button", { cls: "air-followup", text: "撤销本次标注" });
-    let uids = tc.run.keys.slice();
-    const items: ApplyItem[] = tc.run.applied.map((a) => ({
-      block: tc.byId.get(a.blockId)!, comment: a.comment, color: a.color, category: a.category,
-    }));
-    let undone = false;
-    btn.onclick = async () => {
-      btn.disabled = true;
+    if (!source || !this.session) return;
+    const conversation = this.session, epoch = this.sourceEpoch;
+    const button = bubble.createEl("button", {cls: "air-followup", text: run.undone ? "重做本次标注" : "撤销本次标注"});
+    button.onclick = async () => {
+      if (button.disabled || this.sourceEpoch !== epoch || this.streaming) return;
+      button.disabled = true;
       try {
-        if (undone) {
+        if (run.undone) {
+          const blocks = await this.ensureBlocks(source);
+          if (this.sourceEpoch !== epoch) return;
+          const references = resolveEvidence(run.evidence, blocks, source.pdfDigest);
+          let snapshot: Block[], checked: Map<number, Block>;
+          const verify = (current: Block[], id: number) => {
+            if (snapshot !== current) { snapshot = current; checked = resolveEvidence(run.evidence, current); }
+            return checked.get(id);
+          };
+          const items: ApplyItem[] = run.applied.map(a => {
+            const block = references.get(a.blockId);
+            if (!block) throw new Error("原文已变化，无法确认标注位置。");
+            return {block, category: a.category, comment: a.comment, color: a.color,
+              verifyBlock: current => verify(current, a.blockId)};
+          });
           const applied = await this.applyAnnotations(source, items);
-          uids = applied.map((a) => a.uid);
-          undone = false;
-          btn.setText("撤销本次标注（已重做 " + applied.length + " 处）");
+          if (!applied.length) throw new Error("没有新增标注，原文可能已标注或发生变化。");
+          // Preserve the original evidence ID even when a paragraph moved.
+          const originals = new Map(items.map((it, i) => [it.block.id, run.applied[i].blockId]));
+          run.applied = applied.map(a => ({...a, blockId: originals.get(a.blockId)!}));
+          run.undone = false;
         } else {
-          const removed = await this.removeAnnotations(source, uids);
-          undone = true;
-          btn.setText("重做本次标注（已撤销 " + removed + " 处）");
+          const ids = run.applied.map(a => a.uid);
+          if (source.kind === "pdf") await this.plugin.pdfAnnotator.remove({file: source.file, digest: ""}, ids);
+          else await this.removeAnnotations(source, ids);
+          run.undone = true;
         }
-      } catch (e: any) { new Notice(String(e.message || e)); }
-      finally { btn.disabled = false; }
+        if (run.status === "running") run.status = "interrupted";
+        message.content = annotationSummary(run);
+        button.setText(run.undone ? "重做本次标注" : "撤销本次标注");
+        bubble.querySelector<HTMLElement>(".air-agent-sum")?.setText(message.content);
+        const history = this.plugin.chatStore.get(conversation.id);
+        if (history?.includes(message)) await this.plugin.conversations.save(conversation, history);
+      } catch (e) { new Notice(String(e.message || e)); }
+      finally { button.disabled = false; }
     };
   }
 
   // Apply [[hl]]/[[note]] directives from an answer to the source of that answer.
-  private async autoApplyDirectives(source: SourceDoc, text: string): Promise<number> {
-    const byId = indexBlocks(await this.ensureBlocks(source));
+  private async autoApplyDirectives(source: SourceDoc, text: string, evidence: CitationEvidence | undefined): Promise<number> {
+    if (this.source !== source) throw new Error("原文已切换");
+    const byId = resolveEvidence(evidence, await this.ensureBlocks(source), source.pdfDigest);
+    if (this.source !== source) throw new Error("原文已切换");
     const re = /(?:\b(contribution|method|result|limitation|keyterm)\b[^\[]{0,40})?\[\[(hl|note):B?(\d+)(?:\|([^\]]*))?\]\]/gi;
     const perBlock = new Map<number, { comment: string; category: string | null }>();
     let m: RegExpExecArray | null;
@@ -1051,8 +1147,21 @@ export class AIReaderView extends ItemView {
       perBlock.set(id, cur);
     }
     const items: ApplyItem[] = [];
-    for (const [id, info] of perBlock) { const b = byId.get(id); if (b) items.push({ block: b, comment: info.comment, category: info.category }); }
-    return (await this.applyAnnotations(source, items)).length;
+    let previous: Block[], verified: Map<number, Block>;
+    const validate = (current: Block[], id: number) => {
+      if (current !== previous) {
+        verified = resolveEvidence(evidence, current);
+        previous = current;
+      }
+      return verified.get(id);
+    };
+    for (const [id, info] of perBlock) {
+      const b = byId.get(id);
+      if (!b) throw new Error("无法核对 B" + id + " 的原文，未应用本组标注。");
+      items.push({ block: b, comment: info.comment, category: info.category,
+        verifyBlock: current => validate(current, id) });
+    }
+    return items.length ? (await this.applyAnnotations(source, items)).length : 0;
   }
 
   // ------------------------------------------------- navigation & previews
@@ -1069,7 +1178,7 @@ export class AIReaderView extends ItemView {
     return leaf;
   }
 
-  async navigateTo(block: Block) {
+  async navigateTo(block: Block, annotationId?: string, verifyBlock?: ApplyItem["verifyBlock"]) {
     if (!this.source) return;
     const source = this.source;
     if (source.kind === "pdf") {
@@ -1090,8 +1199,13 @@ export class AIReaderView extends ItemView {
     const editor = view && view.editor;
     if (editor && block.startOffset != null) {
       try {
-        const from = editor.offsetToPos(block.startOffset);
-        const to = editor.offsetToPos(Math.min(block.endOffset!, editor.getValue().length));
+        const text = editor.getValue();
+        const target = verifyBlock ? verifyBlock(parseMarkdownBlocks(text)) : block;
+        const range = annotationId ? annotationTextRange(text, annotationId) :
+          target?.startOffset != null && target.endOffset != null ? [target.startOffset, target.endOffset] : undefined;
+        if (!range) { new Notice("原文中无法唯一定位这处引用"); return; }
+        const from = editor.offsetToPos(range[0]);
+        const to = editor.offsetToPos(Math.min(range[1], text.length));
         editor.setSelection(from, to);
         editor.scrollIntoView({ from, to }, true);
 
@@ -1099,7 +1213,9 @@ export class AIReaderView extends ItemView {
     }
   }
   private showPreview(block: Block, ev: MouseEvent) {
-    const p = this.previewEl; p.setText(block.text || ""); p.style.display = "block";
+    const p = this.previewEl;
+    p.setText(block.text.length > 600 ? block.text.slice(0, 600) + "…" : block.text);
+    p.style.display = "block";
     const target = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     const panel = this.contentEl.getBoundingClientRect();
     const left = Math.max(4, Math.min(target.left - panel.left, panel.width - p.offsetWidth - 4));
@@ -1108,38 +1224,54 @@ export class AIReaderView extends ItemView {
     p.style.top = (below + p.offsetHeight <= panel.height ? below : Math.max(4, target.top - panel.top - p.offsetHeight - 4)) + "px";
   }
 
-  private async applyFromButton(source: SourceDoc, block: Block, kind: "hl" | "note", comment: string, btn: HTMLElement) {
-    if (this.source !== source || (btn as any)._busy) return;
-    (btn as any)._busy = true;
+  private async applyFromButton(source: SourceDoc, block: Block, kind: "hl" | "note", comment: string,
+                                btn: HTMLElement, navigate?: () => void, verifyBlock?: ApplyItem["verifyBlock"]) {
+    if (this.source !== source || btn.getAttribute("aria-busy") === "true") return;
+    btn.setAttribute("aria-busy", "true");
     const original = btn.getText();
+    const tooltip = btn.title;
     const applyClick = btn.onclick;
     btn.setText("…");
     try {
-      const [result] = await this.applyAnnotations(source, [{ block, comment: kind === "note" ? comment : "" }]);
+      const [result] = await this.applyAnnotations(source, [{ block, comment: kind === "note" ? comment : "", verifyBlock }]);
       if (!result) { btn.setText("已存在 " + locLabel(block)); return; }
-      btn.empty();
       btn.addClass("air-apply-done");
-      btn.createSpan({ cls: "air-apply-label", text: "已标注 " + locLabel(block) + " · 点击跳转" });
-      const del = btn.createSpan({ cls: "air-apply-del", text: "✕" });
+      btn.setText("已标注 " + locLabel(block) + " · 跳转");
+      btn.title = "跳转到标注原文";
+      const del = btn.ownerDocument.createElement("button");
+      del.type = "button";
+      del.className = "air-apply-del";
+      del.textContent = "撤销";
       del.title = "取消该标注";
+      del.setAttribute("aria-label", "撤销 " + locLabel(block) + " 的标注");
+      btn.after(del);
       del.onclick = async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if ((btn as any)._busy) return;
-        (btn as any)._busy = true;
+        if (del.getAttribute("aria-busy") === "true") return;
+        del.setAttribute("aria-busy", "true");
         try {
           await this.removeAnnotations(source, [result.uid]);
           btn.removeClass("air-apply-done");
           btn.setText(original);
+          btn.title = tooltip;
           btn.onclick = applyClick;
+          if (btn.ownerDocument.activeElement === del) btn.focus();
+          del.remove();
         } catch (err: any) { new Notice(String(err.message || err)); }
-        finally { (btn as any)._busy = false; }
+        finally { del.removeAttribute("aria-busy"); }
       };
-      btn.onclick = (e) => { e.preventDefault(); if (this.source === source) void this.navigateTo(block); };
+      btn.onclick = e => {
+        e.preventDefault();
+        if (this.source !== source) return;
+        if (source.kind === "md") void this.navigateTo(block, result.uid);
+        else if (navigate) navigate();
+        else void this.navigateTo(block);
+      };
     } catch (e: any) {
       btn.setText(original);
       new Notice(String(e.message || e));
-    } finally { (btn as any)._busy = false; }
+    } finally { btn.removeAttribute("aria-busy"); }
   }
 
   // --------------------------------------------------------- figure vision
@@ -1184,6 +1316,10 @@ export class AIReaderView extends ItemView {
     if (this.streaming || this.restoring || this.historyFailed || !this.requireKey()) return;
     const source = this.source;
     if (!source) return;
+    if (block.type === "table" || block.type === "math") {
+      await this.send(`请用 view_figure 读取 [B${block.id}]（${locLabel(block)}）的${figKind(block.type)}原文，结合上下文解释其含义和结论。`);
+      return;
+    }
     this.streaming = true; this.cancel = false; this.updateSendButton();
     this.appendUser("看图解释 " + locLabel(block));
     const { msg, bubble } = this.appendAssistant();
@@ -1192,7 +1328,7 @@ export class AIReaderView extends ItemView {
       const uri = await this.figureDataURI(block, source);
       if (this.source !== source || this.cancel) throw new Error("已停止");
       const idx = (source.blocks || []).findIndex((b) => b.id === block.id);
-      const around = (source.blocks || []).slice(Math.max(0, idx - 2), idx + 3).map((b) => b.text).join("\n");
+      const around = (source.blocks || []).slice(Math.max(0, idx - 2), idx + 3).map((b) => b.text.slice(0, 1200)).join("\n");
       const vm = this.plugin.llm.buildVisionMessages(this.plugin.llm.fmt(), this.lang(), "请结合语境解读这张" + figKind(block.type) + "：展示了什么、关键结论。附近文字：\n" + around, uri);
       const ans = await this.plugin.llm.callLLM(vm);
       if (this.source !== source) return;
@@ -1263,10 +1399,9 @@ export class AIReaderView extends ItemView {
     };
     modal.open();
   }
-  private async saveHistory(hist: ChatMessage[]) {
-    const item = this.session!;
+  private async saveHistory(hist: ChatMessage[], item = this.session!, mode: "activity" | "checkpoint" = "activity") {
     try {
-      await this.plugin.conversations.save(item, hist);
+      await this.plugin.conversations.save(item, hist, mode);
       if (item === this.session && !this.closed) this.titleText.setText(item.title);
     } catch (e) { new Notice("对话保存失败：" + e.message); }
   }
@@ -1292,7 +1427,7 @@ export class AIReaderView extends ItemView {
     const convo = older.map(m => (m.role === "user" ? "用户：" : "助手：") + m.content).join("\n");
     try {
       const summary = await this.plugin.llm.callLLM([
-        {role: "system", content: "把以下对话压缩成要点笔记。保留结论、问题和偏好。"},
+        {role: "system", content: "把以下对话压缩成要点笔记。保留结论、问题和偏好，省略依赖旧版原文的块编号。"},
         {role: "user", content: [previous?.text, convo].filter(Boolean).join("\n\n")},
       ]);
       if (summary?.trim() && this.plugin.chatStore.get(id) === conversation && (this.plugin.histSummary.get(id)?.count ?? 0) <= end) {

@@ -1,6 +1,8 @@
 import { App } from "obsidian";
 import { Block } from "./types";
 
+const BLOCK_FORMAT_VERSION = 2;
+
 export class Persist {
   constructor(private app: App, private pluginId: string, private legacyPluginId?: string) {}
 
@@ -24,7 +26,7 @@ export class Persist {
       const p = (await this.app.vault.adapter.exists(current)) ? current : (legacy && await this.app.vault.adapter.exists(legacy) ? legacy : null);
       if (!p) return null;
       const obj = JSON.parse(await this.app.vault.adapter.read(p));
-      if (obj.mtime !== mtime || (size !== undefined && obj.size !== undefined && size !== obj.size)) return null;
+      if (obj.version !== BLOCK_FORMAT_VERSION || obj.mtime !== mtime || (size !== undefined && obj.size !== undefined && size !== obj.size)) return null;
       return Array.isArray(obj.blocks) ? obj.blocks : null;
     } catch (e) { return null; }
   }
@@ -32,7 +34,7 @@ export class Persist {
     const previous = this.blockWrites.get(path) ?? Promise.resolve();
     const write = previous.then(async () => {
       await this.ensureDir();
-      await this.app.vault.adapter.write(this.blockPath(path), JSON.stringify({version: 1, mtime, size, blocks}));
+      await this.app.vault.adapter.write(this.blockPath(path), JSON.stringify({version: BLOCK_FORMAT_VERSION, mtime, size, blocks}));
     }).catch(() => { /* The source remains authoritative if the optional cache cannot be written. */ });
     this.blockWrites.set(path, write);
     await write;

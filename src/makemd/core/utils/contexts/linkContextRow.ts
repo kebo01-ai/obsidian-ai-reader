@@ -128,6 +128,61 @@ export const mergeContextRows = (paths: string[], rows: DBRows, pathStates: Map<
   }
   return {rows: merged, paths: [...ordered]};
 };
+// A table calculation reads a snapshot of mutable context rows. Drop every index when it ends.
+class TableRelations {
+  private incoming = new Map<DBRows, Map<string, Map<string, string[]>>>();
+  private files = new Map<DBRows, Map<string, DBRow> | null>();
+
+  backlinks(rows: DBRows, field: string, path: string): string[] {
+    let byField = this.incoming.get(rows);
+    if (!byField) this.incoming.set(rows, byField = new Map());
+    let bySource = byField.get(field);
+    if (!bySource) {
+      bySource = new Map();
+      for (const row of rows) {
+        const target = row[PathPropertyName];
+        if (!target) continue;
+        for (const source of parseMultiString(row[field])) {
+          const targets = bySource.get(source);
+          if (targets) targets.push(target);
+          else bySource.set(source, [target]);
+        }
+      }
+      byField.set(field, bySource);
+    }
+    return bySource.get(path) ?? [];
+  }
+
+  rowForPath(rows: DBRows, path: string): DBRow | undefined {
+    let byPath = this.files.get(rows);
+    if (byPath === undefined) {
+      byPath = new Map();
+      for (const row of rows) {
+        const file = row[PathPropertyName];
+        // Older imported tables may contain numeric file IDs and use loose matching.
+        if (typeof file !== "string") {
+          byPath = null;
+          break;
+        }
+        if (!byPath.has(file)) byPath.set(file, row);
+      }
+      this.files.set(rows, byPath);
+    }
+    return byPath ? byPath.get(path) : rows.find(row => row[PathPropertyName] == path);
+  }
+}
+
+export function linkContextRows(
+  getFormulaContext: () => math.MathJsInstance, paths: Map<string, PathState>,
+  contextsMap: Map<string, ContextState>, spaceMap: IndexMap, rows: DBRows,
+  fields: SpaceProperty[], path: PathState, settings: MakeMDSettings
+) {
+  const dependencies = propertyDependencies(fields);
+  const relations = rows.length > 1 ? new TableRelations() : undefined;
+  return rows.map(row => linkContextRow(getFormulaContext, paths, contextsMap, spaceMap,
+    row, fields, path, settings, dependencies, relations));
+}
+
 export const linkContextRow = (
   getFormulaContext: () => math.MathJsInstance,
   paths: Map<string, PathState>,
@@ -137,7 +192,8 @@ export const linkContextRow = (
   fields: SpaceProperty[],
   path: PathState,
   settings: MakeMDSettings,
-  dependencies?: string[]
+  dependencies?: string[],
+  relations?: TableRelations
 ) => {
   if (!_row) return {}
   if (!path) return _row
@@ -145,31 +201,33 @@ export const linkContextRow = (
   const properties = fields.reduce((p, c) => ({ ...p, [c.name]: c }), {});
     const result = dependencies ?? propertyDependencies(fields)
   
-  const relationFields = fields.filter((f) => f && (f.type.startsWith('context'))).reduce((p, c) => {
-    
-    const fieldValue = parseFieldValue(c.value, c.type);
-    const multi = c.type.endsWith('multi');
-    const value = multi ? parseMultiString(_row[c.name]) : _row[c.name]?.length > 0 ? [_row[c.name]] : [];
-    if (!fieldValue.space) {
-          return p;
-        }
-        const items = contextsMap.get(fieldValue.space)?.contextTable?.rows ?? []
-        const values = items.reduce((p, c) => {
-            if (fieldValue.field, parseMultiString(c[fieldValue.field]).includes(resolvedPath)) {
-              return [...p, c[PathPropertyName]];
-            }
-            return p;
-          }, []).filter(f => f);
+  const relationFields: DBRow = {};
+  for (const field of fields) {
+    if (!field.type.startsWith("context")) continue;
+    const {space, field: targetField} = parseFieldValue(field.value, field.type);
+    if (!space) continue;
 
-          if (multi) {
-                return {
-                  ...p, [c.name]: serializeMultiString(uniq([...value, ...values]))
-                }
-              }
-    return {
-      ...p, [c.name]: value[0] ?? values[0] ?? ''
-    };
-  }, {} as DBRow);
+    const multi = field.type.endsWith("multi");
+    const explicit = _row[field.name];
+    const targets = contextsMap.get(space)?.contextTable?.rows;
+    let matches: string[] = [];
+    const hasExplicit = explicit?.length > 0;
+    if (targets?.length && (multi || !hasExplicit)) {
+      if (relations) {
+        matches = relations.backlinks(targets, targetField, resolvedPath);
+      } else {
+        for (const target of targets) {
+          if (parseMultiString(target[targetField]).includes(resolvedPath) && target[PathPropertyName]) {
+            matches.push(target[PathPropertyName]);
+            if (!multi) break;
+          }
+        }
+      }
+    }
+    relationFields[field.name] = multi
+      ? serializeMultiString(uniq([...parseMultiString(explicit), ...matches]))
+      : hasExplicit ? explicit : matches[0] ?? "";
+  }
   const aggregateFields = fields.filter((f) => f && (f.type == "aggregate")).reduce((p, c) => {
     const fieldValue = parseFieldValue(c.value, c.type);
     // Resolve space path if it exists
@@ -177,7 +235,7 @@ export const linkContextRow = (
       fieldValue.space = resolvePath(fieldValue.space, path?.path, (spacePath) => paths.get(spacePath)?.type == 'space');
     }
     
-    const values = rowsForAggregate(fieldValue, fields, spaceMap, _row, contextsMap, relationFields, path)
+    const values = rowsForAggregate(fieldValue, fields, spaceMap, _row, contextsMap, relationFields, path, relations)
     
     if (!values) return p;
     
@@ -239,7 +297,7 @@ export const linkContextRow = (
       if (fieldValue.space) {
         fieldValue.space = resolvePath(fieldValue.space, path?.path, (spacePath) => paths.get(spacePath)?.type == 'space');
       }
-      const values = rowsForAggregate(fieldValue, fields, spaceMap, _row, contextsMap, relationFields, path)
+      const values = rowsForAggregate(fieldValue, fields, spaceMap, _row, contextsMap, relationFields, path, relations)
       if (!values) return p;
       
       // Get the actual column definition for the field being aggregated
@@ -303,7 +361,7 @@ export const linkContextRow = (
   };
 };
 
-const rowsForAggregate = (fieldValue: Record<string, any>, fields: SpaceProperty[], spaceMap: IndexMap, _row: Record<string, string>, contextsMap: Map<string, ContextState>, relationFields: Record<string, string>, pathState: PathState) => {
+const rowsForAggregate = (fieldValue: Record<string, any>, fields: SpaceProperty[], spaceMap: IndexMap, _row: Record<string, string>, contextsMap: Map<string, ContextState>, relationFields: Record<string, string>, pathState: PathState, relations?: TableRelations) => {
   let rows = [];
     const column = fieldValue?.field;
     
@@ -330,8 +388,10 @@ const rowsForAggregate = (fieldValue: Record<string, any>, fields: SpaceProperty
       
       const propValues = parseMultiString(relationFields[refField.name]);
       
-      rows = propValues
-      .map((f) => (contextsMap.get(spacePath)?.contextTable?.rows ?? []).find(g => g[PathPropertyName] == f))
+      const targets = contextsMap.get(spacePath)?.contextTable?.rows;
+      rows = propValues.map(file => targets && (relations
+        ? relations.rowForPath(targets, file)
+        : targets.find(row => row[PathPropertyName] == file)));
     }
 
     // Apply filters if they exist

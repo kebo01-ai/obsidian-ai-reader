@@ -7,7 +7,7 @@ import { SpaceInfo } from "shared/types/spaceInfo";
 import { uniq } from "shared/utils/array";
 
 import { builtinSpaces } from "core/types/space";
-import { linkContextRow, mergeContextRows, propertyDependencies, syncContextRow } from "core/utils/contexts/linkContextRow";
+import { linkContextRows, mergeContextRows, syncContextRow } from "core/utils/contexts/linkContextRow";
 import { pathByJoins } from "core/utils/spaces/query";
 import { ensureArray, initiateString, tagSpacePathFromTag } from "core/utils/strings";
 import { builtinSpacePathPrefix, tagsSpacePath } from "shared/schemas/builtin";
@@ -52,8 +52,7 @@ export const parseContextTableToCache = (space: SpaceInfo, mdb: SpaceTables, pat
     const members = mergeContextRows(paths, mdb[defaultContextSchemaID]?.rows ?? [], pathsIndex, spacePath);
     let rows = members.rows.map(row => syncContextRow(pathsIndex, row, cols, spacePath));
     if (options?.calculate && rows.length) {
-      const dependencies = propertyDependencies(cols);
-      rows = rows.map(row => linkContextRow(getFormulaContext, pathsIndex, contextsIndex, spacesMap, row, cols, spacePath, settings, dependencies));
+      rows = linkContextRows(getFormulaContext, pathsIndex, contextsIndex, spacesMap, rows, cols, spacePath, settings);
     }
 
     const contextTable : SpaceTable =  {

@@ -27,6 +27,7 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     removeClass(name) { this.classList.remove(name); },
     toggleClass(name, on) { this.classList.toggle(name, on); },
     setText(text) { this.textContent = text; },
+    getText() { return this.textContent; },
     setAttr(name, val) { this.setAttribute(name, val); },
   });
   const old = Object.fromEntries(["document", "NodeFilter", "createDiv"].map(key => [key, globalThis[key]]));
@@ -35,11 +36,12 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     const file = name => ({name: name + ".md", extension: "md", basename: name, path: name + ".md", stat: {mtime: 1}});
     const a = file("Alpha"), b = file("Beta");
     let active = a;
-    const app = require("./conversations").appFixture([a, b]);
+    const pdf = {...file("Revision"), name: "Revision.pdf", path: "Revision.pdf", extension: "pdf"};
+    const app = require("./conversations").appFixture([a, b, pdf]);
     const plugin = {
       conversations: new Conversations(app, "fixture"),
       settings: {apiKey: "fixture", model: "fixture"}, chatStore: new Map(), markdownBlocks: {get: async () => [{id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15}]},
-      drafts: new Map(), histSummary: new Map(), llm: {fmt: () => "chat", systemPrompt: text => text},
+      unsentConversations: new WeakMap(), drafts: new Map(), histSummary: new Map(), llm: {fmt: () => "chat", systemPrompt: text => text},
       persist: {loadChat: async () => [], saveChat: async () => {}, loadBlocks: async () => [
         {id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15},
       ]},
@@ -47,9 +49,9 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     const view = new AIReaderView({}, plugin);
     view.contentEl = document.body.createDiv();
     view.registerEvent = () => {};
-    const workspaceEvents = new Map();
+    const workspaceEvents = new Map(), vaultEvents = new Map();
     view.app = {...app, workspace: {getActiveFile: () => active, on(name, listener) { workspaceEvents.set(name, listener); }, getActiveViewOfType: () => active && {file: active},
-      getMostRecentLeaf: () => null, iterateAllLeaves() {}}, vault: {...app.vault, on() {}}};
+      getMostRecentLeaf: () => null, iterateAllLeaves() {}}, vault: {...app.vault, on(name, handler) { vaultEvents.set(name, handler); }}};
     const el = selector => view.contentEl.querySelector(selector);
     const type = text => { const input = el("textarea"); input.value = text; input.oninput(); };
     const key = opts => {
@@ -107,7 +109,8 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     assert.equal(key({keyCode: 229}), undefined);
     assert.equal(key({shiftKey: true}), undefined);
     assert.equal(el("textarea").value, "为什么");
-    const original = plugin.conversations.lastId;
+    const original = view.session.id;
+    assert.equal(plugin.conversations.items.size, 0, "an unasked question stays out of the catalog");
     active = b;
     await workspaceEvents.get("file-open")();
     assert.equal(view.activePath(), a.path);
@@ -137,6 +140,9 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     assert.ok(key({}));
     await tick();
     assert.match(request.at(-1).content, /Beta.md[\s\S]*选自另一篇的原文[\s\S]*为什么/);
+    const pendingDisk = await plugin.conversations.messages(view.session);
+    assert.equal(pendingDisk.at(-2).content, request.at(-1).content);
+    assert.equal(pendingDisk.at(-1).turnState, "pending");
     type("下一问");
     key({});
     assert.equal(el("textarea").value, "下一问");
@@ -146,7 +152,8 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     await tick();
     const hist = plugin.chatStore.get(original);
     assert.equal(hist.length, 2);
-    assert.match(hist.at(-1).content, /一部分[\s\S]*已停止/);
+    assert.equal(hist.at(-1).content, "一部分");
+    assert.equal(hist.at(-1).turnState, "stopped");
 
     plugin.llm.streamAnswer = async () => { throw new Error("offline"); };
     el(".air-regen").click();
@@ -224,10 +231,10 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     assert.match(second.contentEl.textContent, /Beta answer/);
     await second.askDocument(b, true);
     assert.equal(second.contentEl.querySelectorAll(".air-msg").length, 0);
-    assert.equal(plugin.conversations.recent(b.path).length, 2);
+    assert.equal(plugin.conversations.recent(b.path).length, 1);
     await second.contentEl.querySelector(".air-history").onclick();
     const picker = second.app.modal;
-    assert.equal(picker.getSuggestions("beta.md").length, 2);
+    assert.equal(picker.getSuggestions("beta.md").length, 1);
     assert.equal(picker.getSuggestions("为什么").length, 1);
     picker.modalEl.querySelector(".air-history-filter").click();
     assert.equal(picker.getSuggestions("beta.md").length, 0);
@@ -301,10 +308,12 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     assert.equal(live.querySelector(".air-stream-tail"), null);
     // The full transcript stays available to export and the model; rendering and
     // reading source blocks advance only into pages the user actually opens.
+    const anchor = plugin.chatStore.get(plugin.conversations.lastId).find(m => m.evidence?.anchors.length)?.evidence;
+    assert.equal(anchor.anchors[0].quote, "source sentence");
     const archived = plugin.conversations.draft(a.path);
     const saved = Array.from({length: 27}, (_, i) => [
       {role: "user", content: "archived question " + i},
-      {role: "assistant", content: i < 2 ? "old citation [B0]" : "archived answer " + i},
+      {role: "assistant", content: i < 2 ? "old citation [B0] [[note:0|check]]" : "archived answer " + i, evidence: i === 1 ? anchor : undefined},
     ]).flat();
     await plugin.conversations.save(archived, saved);
     let sourceReads = 0, renders = 0;
@@ -328,11 +337,117 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
       assert.deepEqual(users(), saved.filter(m => m.role === "user").map(m => m.content));
       assert.equal(older(), null);
       assert.equal(second.contentEl.querySelectorAll(".air-regen").length, 1);
-      assert.equal(second.contentEl.querySelectorAll(".air-ref").length, 2);
+      assert.equal(second.contentEl.querySelectorAll(".air-ref").length, 1);
+      const legacy = second.contentEl.querySelector(".air-msg-assistant");
+      assert.equal(legacy.querySelectorAll(".air-ref-unresolved").length, 2);
+      assert.equal(legacy.querySelectorAll(".air-apply").length, 0);
+      assert.ok(!legacy.textContent.includes("应用全部"));
+      const ref = second.contentEl.querySelector(".air-ref");
+      let liveNote = "newly inserted\n\nsource sentence", range;
+      sourceLeaf.view.editor = {getValue: () => liveNote, offsetToPos: n => n,
+        setSelection: (...positions) => { range = positions; }, scrollIntoView() {}};
+      ref.click();
+      await tick();
+      assert.equal(liveNote.slice(...range), "source sentence", "navigation follows unsaved editor changes");
+      range = undefined;
+      liveNote = "unrelated text at the old location";
+      ref.click();
+      await tick();
+      assert.equal(range, undefined, "a vault cache cannot override unsaved replacement text");
+      const original = (await sourceBlocks())[0];
+      const moved = {...original, id: 1, line: 42};
+      let current = [{...original, text: "different sentence"}, moved];
+      plugin.markdownBlocks.get = async () => current;
+      let selected;
+      second.navigateTo = block => { selected = block; };
+      ref.click();
+      await tick();
+      assert.equal(selected, moved, "a moved quote points to its new block");
+      selected = undefined;
+      current = [current[0], moved, {...moved, id: 2}];
+      ref.click();
+      await tick();
+      assert.equal(selected, undefined, "a quote becoming ambiguous cannot navigate");
+      const applyAll = [...second.contentEl.querySelectorAll(".air-action")].find(b => b.textContent.includes("应用全部"));
+      let writes = 0;
+      plugin.annotator = {async applyMany() { writes++; return []; }};
+      await applyAll.onclick();
+      assert.match(applyAll.textContent, /无法核对/);
+      assert.equal(writes, 0, "a saved directive cannot modify a changed or ambiguous quote");
     } finally {
       plugin.markdownBlocks.get = sourceBlocks;
       delete globalThis.fixtureMarkdownRender;
     }
+    // A disconnect saves both the partial reply and the original quoted question.
+    // A cold restore can retry this same turn without duplicating the user message.
+    await second.askDocument(b, true);
+    let attempts = 0;
+    plugin.llm.streamAnswer = async (_messages, tools, delta) => {
+      assert.ok(!tools.some(t => t.function?.name === "highlight"));
+      if (!attempts++) return {text: "", calls: [{id: "forged", name: "highlight", args: {id: 0, category: "result"}}]};
+      delta("尚未说完");
+      throw new Error("network offline");
+    };
+    let writes = 0, toolError;
+    plugin.annotator = {async applyMany() { writes++; return []; }};
+    plugin.llm.pushToolResults = (_fmt, _messages, results) => { toolError = results[0].output; };
+    const quoted = "引用原文：\n选中的文字\n\n这意味着什么？";
+    await second.send(quoted);
+    assert.equal(writes, 0);
+    assert.match(toolError, /只读/);
+    const interrupted = second.session;
+    const record = await plugin.conversations.messages(interrupted);
+    assert.equal(record[0].content, quoted);
+    assert.equal(record[1].turnState, "failed");
+    assert.equal(record[1].content, "尚未说完");
+    plugin.chatStore.delete(interrupted.id);
+    await second.showSession(interrupted, true);
+    assert.equal(second.contentEl.querySelector(".air-regen").textContent, "重试");
+    plugin.llm.streamAnswer = async (messages) => {
+      assert.equal(messages.at(-1).content, quoted);
+      assert.ok(!messages.some(m => m.evidence || m.turnState));
+      return {text: "补全的解释", calls: []};
+    };
+    second.contentEl.querySelector(".air-regen").click();
+    await tick();
+    const recovered = await plugin.conversations.messages(interrupted);
+    assert.equal(recovered.length, 2);
+    assert.equal(recovered[1].content, "补全的解释");
+    assert.equal(recovered[1].turnState, undefined);
+    // PDF.js may still display the preceding revision after a sync overwrite.
+    // Resolve an already-mounted citation against the replacement vault bytes.
+    const pdfDocument = (token, text) => ({
+      numPages: 1, getData: async () => Uint8Array.of(token),
+      getPage: async () => ({getTextContent: async () => ({items: [{str: text}], styles: {}})}),
+    });
+    const oldPdf = pdfDocument(1, "original PDF evidence"), replacement = pdfDocument(2, "changed PDF evidence");
+    second.app.workspace.getLeavesOfType = kind => kind === "pdf" ? [{
+      view: {file: pdf, viewer: {child: {pdfViewer: {pdfDocument: oldPdf}}}},
+    }] : [];
+    let binaryReads = 0;
+    second.app.vault.readBinary = async () => { binaryReads++; return Uint8Array.of(2).buffer; };
+    globalThis.fixtureLoadPdfJs = () => ({getDocument: ({data}) => {
+      assert.equal(data[0], 2);
+      return {promise: Promise.resolve(replacement), destroy: async () => {}};
+    }});
+    try {
+      await second.askDocument(pdf);
+      plugin.llm.streamAnswer = async () => ({text: "证据 [B0]", calls: []});
+      await second.send("查阅 PDF");
+      const ref = second.contentEl.querySelector(".air-ref");
+      assert.ok(ref);
+      const original = await plugin.conversations.messages(second.session);
+      assert.equal(original[1].evidence.anchors[0].quote, "original PDF evidence");
+      let selected;
+      second.navigateTo = block => { selected = block; };
+      pdf.stat.mtime++;
+      vaultEvents.get("modify")(pdf);
+      ref.click();
+      await tick();
+      assert.equal(binaryReads, 1);
+      assert.equal(selected, undefined, "a stale viewer cannot revive a deleted quote");
+      assert.equal(second.activeBlocks()[0].text, "changed PDF evidence");
+    } finally { delete globalThis.fixtureLoadPdfJs; }
     await second.onClose();
 
     // Stop before the provider sends even its first chunk.

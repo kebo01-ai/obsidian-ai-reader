@@ -9,7 +9,7 @@ import { DefaultEverViewTables, DefaultFolderNoteMDBTables, DefaultMDBTables } f
 import { fileSystemSpaceInfoByPath, fileSystemSpaceInfoFromFolder, fileSystemSpaceInfoFromTag } from "core/spaceManager/filesystemAdapter/spaceInfo";
 import { parseSpaceMetadata } from "core/superstate/utils/spaces";
 import { builtinSpaces, spaceContextsKey, spaceJoinsKey, spaceLinksKey, spaceSortKey, spaceTemplateKey, spaceTemplateNameKey } from "core/types/space";
-import { linkContextRow, mergeContextRows, propertyDependencies, syncContextRow } from "core/utils/contexts/linkContextRow";
+import { linkContextRows, mergeContextRows, syncContextRow } from "core/utils/contexts/linkContextRow";
 import { runFormulaWithContext } from "core/utils/formula/parser";
 import { executeCode } from "core/utils/frames/runner";
 import { ensureArray, tagSpacePathFromTag } from "core/utils/strings";
@@ -425,10 +425,9 @@ export class FilesystemSpaceAdapter implements SpaceAdapter {
     if (schema == defaultContextDBSchema.id)
       rows = mergeContextRows(this.spaceManager.superstate.getSpaceItems(path).map(f => f.path), table.rows, pathsIndexMap, pathState).rows.map(f => syncContextRow(pathsIndexMap, f, table.cols, pathState))
     if (rows.length) {
-      const dependencies = propertyDependencies(table.cols);
       const getFormulaContext = () => this.spaceManager.superstate.formulaContext;
-      rows = rows.map(row => linkContextRow(getFormulaContext, pathsIndexMap, contextsIndexMap,
-        this.spaceManager.superstate.spacesMap, row, table.cols, pathState, this.spaceManager.superstate.settings, dependencies));
+      rows = linkContextRows(getFormulaContext, pathsIndexMap, contextsIndexMap,
+        this.spaceManager.superstate.spacesMap, rows, table.cols, pathState, this.spaceManager.superstate.settings);
     }
     return {...table, rows}
   }

@@ -4,6 +4,7 @@
  * (highlight, view_figure) are injected via ToolCtx so this module stays pure. */
 import { ApiFormat, AppliedAnnotation, Block, Section } from "./types";
 import { figKind } from "./source";
+import { evidenceProgress, isFigure, readSection, readTextFigure } from "./ai-reader/evidence";
 import { CATEGORY_LABELS, colorForCategory } from "./annotate";
 import { urlHost } from "./websearch";
 
@@ -14,18 +15,17 @@ export interface ToolBlockSpec {
   outcome?: string;
   bodyText?: string;
   jumpId?: number;
+  annotationId?: string;
 }
-export interface ToolResult { output: string; render: ToolBlockSpec; finish?: boolean; }
+export interface ToolResult { output: string; render: ToolBlockSpec; finish?: boolean; applied?: AppliedAnnotation; }
 
 export interface ToolCtx {
   sections: Section[];
   byId: Map<number, Block>;
   blocks: Block[];
-  run: { keys: string[]; applied: AppliedAnnotation[] };
-  tally: Record<string, number>;
   reads: number;
   // platform ops:
-  highlight: (block: Block, cat: string, reason: string) => Promise<{ uid: string } | null>;
+  highlight?: (block: Block, cat: string, reason: string) => Promise<{ uid: string } | null>;
   viewFigure: (block: Block) => Promise<string>;
   serper?: boolean;
   webSearch?: (query: string, num?: number) => Promise<{ title: string; link: string; snippet: string }[]>;
@@ -36,18 +36,18 @@ export interface ToolCtx {
 // model doesn't waste turns on a tool it can't use). web_fetch is always on.
 export function agentTools(opts?: { serper?: boolean; highlight?: boolean }) {
   const T: any[] = [
-    { name: "list_sections", description: "列出文档的章节大纲（标题、位置、句子数）。先调用它了解结构。", parameters: { type: "object", properties: {}, required: [] } },
-    { name: "read_section", description: "读取某一章节的全部句子，返回每句的 id、位置、文本。index 来自 list_sections。", parameters: { type: "object", properties: { index: { type: "integer", description: "章节序号" } }, required: ["index"] } },
+    { name: "list_sections", description: "列出文档的章节大纲（标题、位置、文本块数）。先调用它了解结构。", parameters: { type: "object", properties: {}, required: [] } },
+    { name: "read_section", description: "按章节读取原文块及其 id。跟随 nextCursor 直到 null，可读完长章节、长表和公式。", parameters: { type: "object", properties: { index: { type: "integer" }, cursor: { type: "string", description: "上次返回的 nextCursor；首次省略" } }, required: ["index"] } },
     { name: "highlight", description: "在文档里高亮某一句并加一句话批注。id 必须来自 read_section 返回的 id。", parameters: { type: "object", properties: { id: { type: "integer" }, category: { type: "string", enum: ["contribution", "method", "result", "limitation", "keyterm"] }, reason: { type: "string", description: "一句话理由（作为批注）" } }, required: ["id", "category"] } },
-    { name: "list_figures", description: "列出文档中的图/表（id、位置、标题）。想看某张图就先用它找到 id。", parameters: { type: "object", properties: {}, required: [] } },
-    { name: "view_figure", description: "查看某张图/表的视觉内容：用多模态模型识读，返回图的文字描述。id 来自 list_figures。", parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] } },
+    { name: "list_figures", description: "列出文档中的图片、表格与公式（id、位置和标题）。", parameters: { type: "object", properties: {}, required: [] } },
+    { name: "view_figure", description: "按 id 识读图片，或读取表格/公式原文。长原文请跟随 nextOffset 直到 null，也可用原笔记行号 line 定位。表格附 header，长表头可从 header.nextOffset 续读。", parameters: { type: "object", properties: { id: { type: "integer" }, offset: { type: "integer", minimum: 0 }, line: { type: "integer", minimum: 1 } }, required: ["id"] } },
   ];
   if (opts && opts.serper) {
     T.push({ name: "web_search", description: "联网搜索（Google via Serper）。当文档之外的背景、最新进展、术语定义、相关工作需要外部信息时使用。返回标题、链接、摘要。", parameters: { type: "object", properties: { query: { type: "string", description: "搜索关键词" }, num: { type: "integer", description: "返回条数，默认 6，最多 10" } }, required: ["query"] } });
   }
   T.push({ name: "web_fetch", description: "抓取某个网页 URL 并返回其正文文本（已去除导航/脚本）。常配合 web_search 使用：先搜索拿到链接，再抓取需要细读的页面。", parameters: { type: "object", properties: { url: { type: "string", description: "http(s) 网址" } }, required: ["url"] } });
   T.push({ name: "finish", description: "读完并标注完后调用，结束。", parameters: { type: "object", properties: { note: { type: "string" } }, required: [] } });
-  return opts?.highlight === false ? T.filter((t) => t.name !== "highlight") : T;
+  return opts?.highlight ? T : T.filter(t => t.name !== "highlight");
 }
 
 export function toolSchemas(fmt: ApiFormat, opts?: { serper?: boolean; highlight?: boolean }) {
@@ -62,21 +62,17 @@ import { locLabel } from "./source";
 export async function execTool(c: ToolCtx, call: { name: string; args: any }): Promise<ToolResult> {
   const name = call.name, args = call.args || {};
   if (name === "list_sections") {
-    return { output: JSON.stringify(c.sections.map((s) => ({ index: s.index, title: s.title, page: s.page, sentences: s.blockIds.length }))),
-      render: { label: "列出章节", outcome: "→ " + c.sections.length + " 节", bodyText: c.sections.map((s) => "[" + s.index + "] " + s.title + "  (" + s.blockIds.length + " 句)").join("\n") } };
+    return { output: JSON.stringify(c.sections.map((s) => ({ index: s.index, title: s.title, page: s.page, blocks: s.blockIds.length }))),
+      render: { label: "列出章节", outcome: "→ " + c.sections.length + " 节", bodyText: c.sections.map((s) => "[" + s.index + "] " + s.title + "  (" + s.blockIds.length + " 块)").join("\n") } };
   }
-  if (name === "read_section") {
-    c.reads = (c.reads || 0) + 1;
-    const s = c.sections[args.index];
-    if (!s) return { output: JSON.stringify({ error: "no such section " + args.index }), render: { label: "读取章节", brief: "index " + args.index, outcome: "✕ 无此节" } };
-    const lines: any[] = []; let total = 0;
-    for (const id of s.blockIds) { const b = c.byId.get(id); if (!b) continue; lines.push({ id: b.id, loc: locLabel(b), text: b.text }); total += (b.text || "").length; if (total > 9000) break; }
-    return { output: JSON.stringify(lines), render: { label: "读取章节", brief: s.title, outcome: "→ " + lines.length + " 句", bodyText: lines.map((l) => "[B" + l.id + " " + l.loc + "] " + l.text).join("\n") } };
-  }
+  if (name === "read_section") return readSection(c, args.index, args.cursor);
   if (name === "highlight") {
+    if (!c.highlight) return {output: JSON.stringify({error: "当前问答只读，请在回答中建议标注。"}),
+      render: {label: "高亮", outcome: "当前问答只读"}};
     const b = c.byId.get(args.id);
     if (!b) return { output: JSON.stringify({ error: "no such sentence id " + args.id }), render: { label: "高亮", brief: "id " + args.id, outcome: "✕ 无此句" } };
     const cat = args.category || "keyterm";
+    if (!Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, cat)) return {output: JSON.stringify({error: "未知标注类别"}), render: { label: "高亮", outcome: "✕ 未知类别" }};
     let r: Awaited<ReturnType<ToolCtx["highlight"]>>;
     try { r = await c.highlight(b, cat, args.reason || ""); }
     catch (e: any) {
@@ -84,21 +80,22 @@ export async function execTool(c: ToolCtx, call: { name: string; args: any }): P
       return { output: JSON.stringify({ error: message }), render: { label: "高亮", cat, brief: locLabel(b), outcome: "✕ " + message } };
     }
     if (!r) return { output: JSON.stringify({ ok: true, note: "already highlighted" }), render: { label: "高亮", cat, brief: (CATEGORY_LABELS[cat] || cat), outcome: "· 已存在", jumpId: b.id } };
-    c.run.keys.push(r.uid);
-    c.run.applied.push({ uid: r.uid, category: cat, blockId: b.id, pageLabel: b.pageLabel, comment: args.reason || "", color: colorForCategory(cat) });
-    c.tally[cat] = (c.tally[cat] || 0) + 1;
-    return { output: JSON.stringify({ ok: true, uid: r.uid }), render: { label: "高亮", cat, brief: (CATEGORY_LABELS[cat] || cat) + (args.reason ? " · " + args.reason : ""), outcome: locLabel(b), jumpId: b.id } };
+    const applied = { uid: r.uid, category: cat, blockId: b.id, pageLabel: b.pageLabel, comment: args.reason || "", color: colorForCategory(cat) };
+    return { applied, output: JSON.stringify({ ok: true, uid: r.uid }), render: { label: "高亮", cat, brief: (CATEGORY_LABELS[cat] || cat) + (args.reason ? " · " + args.reason : ""), outcome: locLabel(b), jumpId: b.id, annotationId: r.uid } };
   }
   if (name === "list_figures") {
-    const figs = c.blocks.filter((b) => (b.type === "image" || b.type === "table"));
+    const figs = c.blocks.filter(isFigure);
     return { output: JSON.stringify(figs.map((f) => ({ id: f.id, loc: locLabel(f), kind: figKind(f.type), caption: (f.text || "").slice(0, 80) }))),
       render: { label: "列出图表", outcome: "→ " + figs.length + " 个", bodyText: figs.map((f) => "[B" + f.id + " " + locLabel(f) + "] " + figKind(f.type) + (f.text ? ": " + f.text.slice(0, 60) : "")).join("\n") || "（无图表）" } };
   }
   if (name === "view_figure") {
     const b = c.byId.get(args.id);
-    if (!b) return { output: JSON.stringify({ error: "no such figure id " + args.id }), render: { label: "看图", brief: "id " + args.id, outcome: "✕ 无此图" } };
+    if (!b || !isFigure(b)) return { output: JSON.stringify({ error: "no such figure id " + args.id }), render: { label: "看图", brief: "id " + args.id, outcome: "✕ 无此图" } };
+    if (b.type !== "image") return readTextFigure(c, b, args);
     try {
       const desc = (await c.viewFigure(b)).trim();
+      if (!desc) throw new Error("未取得图片识读结果");
+      evidenceProgress(c).figures.add(b.id);
       return { output: JSON.stringify({ description: desc }), render: { label: "看图", brief: figKind(b.type) + " " + locLabel(b), outcome: "→ 已识读", bodyText: desc, jumpId: b.id } };
     } catch (e: any) { return { output: JSON.stringify({ error: String(e.message || e) }), render: { label: "看图", brief: locLabel(b), outcome: "✕ 失败" } }; }
   }

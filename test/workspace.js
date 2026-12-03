@@ -2,6 +2,17 @@ const sqlJS = require("sql.js");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 module.exports = async function workspaceTests(m, ok, eq) {
+  const win = require("linkedom").parseHTML("<html><body></body></html>");
+  const previousWindow = global.window;
+  global.window = win;
+  try { await m.testReadingHeaders(win.document); }
+  finally {
+    if (previousWindow === undefined) delete global.window;
+    else global.window = previousWindow;
+  }
+  m.testRelationIndex();
+  ok(true, "32 Reading View cycles release portals/listeners, 500 × 500 context rows read the target field 500 times");
+
   const links = new m.IndexMap();
   links.set("A", new Set(["A", "B"]));
   links.set("A", new Set(["A"]));

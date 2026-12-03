@@ -75,6 +75,30 @@ const ok = (c, m) => { if (!c) { fails++; console.error("  ✗ " + m); } else co
     ok((file.__data.match(/data-air=/g) || []).length === 1, "exactly one wrap despite drift");
   }
 
+  // A vault.process callback can see a different document than the preview.
+  {
+    const assert = require("node:assert/strict");
+    const {app, file} = makeApp(note);
+    const ann = new m.Annotator(app), blocks = m.parseMarkdownBlocks(note);
+    const paragraph = blocks.find(b => b.type === "paragraph");
+    const evidence = m.captureEvidence("[B" + paragraph.id + "]", blocks);
+    const item = {block: paragraph, verifyBlock: current => m.resolveEvidence(evidence, current).get(paragraph.id)};
+    const prefix = "A newly inserted paragraph.\n\n";
+    const moved = m.parseMarkdownBlocks(prefix + note);
+    const answer = {role: "assistant", content: "See [B" + paragraph.id + "]", evidence};
+    assert.deepEqual(m.historyForModel(answer, moved), {role: "assistant", content: "See [B" + (paragraph.id + 1) + "]"});
+    assert.match(m.historyForModel({...answer, evidence: undefined}, moved).content, /旧引用位置待核对/);
+    file.__data = prefix + note;
+    const [result] = await ann.applyMany(file, [item]);
+    assert.ok(file.__data.includes(">" + paragraph.text + "</mark>"));
+    await ann.removeByUids(file, [result.uid]);
+    assert.equal(file.__data, prefix + note);
+    file.__data = note + "\n" + paragraph.text;
+    const before = file.__data;
+    await assert.rejects(ann.applyMany(file, [item]), /无法确认标注位置/);
+    assert.equal(file.__data, before, "a concurrent duplicate never receives a guessed write");
+  }
+
   // getUserAnnotations reads ==hl==, <mark>, %%comment%% (not ours)
   {
     const n = "Some ==important phrase== here.\n\nA <mark>raw mark</mark> and %%my note%% and %%air:zz ours%%.\n";

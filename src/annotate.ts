@@ -6,6 +6,7 @@
  * editor (and undoable with Obsidian's own Ctrl+Z). Removal/undo is by UID. */
 import { App, TFile } from "obsidian";
 import { Block } from "./types";
+import { parseMarkdownBlocks } from "./source";
 
 export const HILITE_COLOR = "#ffd400";
 export const CATEGORY_COLORS: Record<string, string> = {
@@ -23,7 +24,18 @@ export function colorForCategory(cat?: string | null): string { return (cat && C
 function uid(): string { return Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3); }
 function esc(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
-export interface ApplyItem { block: Block; comment?: string; color?: string; category?: string | null; }
+export interface ApplyItem {
+  block: Block; comment?: string; color?: string; category?: string | null;
+  verifyBlock?: (current: Block[]) => Block | undefined;
+}
+
+export function annotationTextRange(text: string, id: string): [number, number] | undefined {
+  const mark = new RegExp('<mark\\b[^>]*\\sdata-air="' + esc(id) + '"[^>]*>', "g");
+  const opening = mark.exec(text);
+  if (!opening) return;
+  const start = mark.lastIndex, end = text.indexOf("</mark>", start);
+  if (end >= start && !mark.test(text)) return [start, end];
+}
 
 export class Annotator {
   constructor(private app: App) {}
@@ -79,8 +91,12 @@ export class Annotator {
     const applied: { uid: string; blockId: number; category: string | null; comment: string; color: string; pageLabel: string }[] = [];
     await this.edit(file, (data) => {
       const edits: { start: number; end: number; text: string; rec: any }[] = [];
+      // Checked chat actions must validate against the exact text passed to vault.process.
+      const snapshot = items.some(it => it.verifyBlock) ? parseMarkdownBlocks(data) : undefined;
       for (const it of items) {
-        const loc = this.locate(data, it.block);
+        const target = it.verifyBlock ? it.verifyBlock(snapshot!) : it.block;
+        if (!target) throw new Error("原文已变化，无法确认标注位置。");
+        const loc = it.verifyBlock ? [target.startOffset!, target.endOffset!] : this.locate(data, target);
         if (!loc) continue;
         const [s, e] = loc;
         if (this.alreadyWrapped(data, s)) continue; // idempotent

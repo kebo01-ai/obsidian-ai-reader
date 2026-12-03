@@ -6,6 +6,7 @@ export { maskTokens } from "../src/render";
 export { DEFAULT_SETTINGS } from "../src/types";
 export { htmlToText, decodeEntities, urlHost } from "../src/websearch";
 export { pdfDigest, pdfPageBlocks } from "../src/pdf";
+export { Annotator } from "../src/annotate";
 export { PdfAnnotator } from "../src/pdf-annotate";
 export { IndexMap } from "../src/makemd/shared/types/indexMap";
 export { Indexer } from "../src/makemd/core/superstate/workers/indexer/indexer";
@@ -35,7 +36,7 @@ export { runFormulaNode, runFormulaWithContext } from "../src/makemd/core/utils/
 export { registerHomepage } from "../src/ai-reader/homepage";
 export { ToolbarSettingsStore } from "../src/ai-reader/toolbar-settings";
 
-export { Conversations, cachedConversationMetadata } from "../src/ai-reader/conversations";
+export { Conversations, cachedConversationCatalog } from "../src/ai-reader/conversations";
 export { PulseIndex, dayNumber } from "../src/ai-reader/home-pulse-data";
 export { HomeActivity } from "../src/ai-reader/home-activity";
 export { summarizeWeeks } from "../src/ai-reader/home-pulse-weeks";
@@ -45,7 +46,10 @@ export { localEndpoint, probeMcp } from "../src/ai-reader/home-mcp";
 export { registerHomeDashboard } from "../src/ai-reader/home-dashboard";
 export { runHomePreviewChecks } from "./home-live-preview";
 export {parseAllMetadata, parseMetadata} from "../src/makemd/core/superstate/cacheParsers";
+export {testReadingHeaders, testRelationIndex} from "./makemd-regressions";
 export {parseAllContexts} from "../src/makemd/core/superstate/workers/indexer/impl";
 export {getMDBTable} from "../src/makemd/adapters/mdb/utils/mdb";
 
+export { saveConversationToNote } from "../src/notes";
+export { openWorkbenchTools } from "../src/ai-reader/workbench-tools";
 export { HomePulseSource } from "../src/ai-reader/home-pulse-source";

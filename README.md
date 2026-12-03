@@ -29,10 +29,10 @@ grounded in the actual document. Two things make it more than a chat box:
 
 | | |
 |---|---|
-| **Grounded chat** | The whole note is injected as context. Streaming output rendered with Obsidian's own Markdown + math. Token / context usage per message. |
+| **Grounded chat** | The reader supplies a bounded excerpt and can retrieve more evidence by section, table, or formula. Streaming output rendered with Obsidian's own Markdown + math. Token / context usage per message. |
 | **Click-to-source** | `[B<id>]` citations render as line badges. Click to scroll + flash the matching sentence. |
 | **AI highlights/notes** | The model proposes highlights/notes; apply with one click as colour-coded `<mark>` + `%%` comment written into the note. `✕` removes it. |
-| **Agentic read & annotate** | One click (**✨ 通读并标注**) sends a tool-calling agent through the whole note, applying category-coloured highlights — contribution (yellow), method (green), result (blue), limitation (red), key term (purple) — de-duplicated, with a live log and one-click **undo**. |
+| **Agentic read & annotate** | One click (**阅读并标注文档**) starts a reading run with section and figure coverage, applying category-coloured highlights — contribution (yellow), method (green), result (blue), limitation (red), key term (purple) — de-duplicated, with a live log and one-click **undo**. |
 | **Figure vision** | Embedded images (`![[fig.png]]`) are sent to a multimodal model instead of reading only the caption. |
 | **Web search & fetch** | Tools the model can call mid-answer: `web_search` (Google via Serper — set a Serper key) and `web_fetch` (read any page, always available) for background, latest work, or term definitions beyond the document. |
 | **Selection popup** | Select text in the editor to quote it to the sidebar, explain it (streaming, grounded), or translate it — plus right-click menu entries. |
@@ -76,15 +76,15 @@ Use **Test connection** to check the setup.
 ## Usage
 
 1. The ribbon **bot** icon or **打开 AI 对话面板** resumes your last conversation. To ask about a specific Markdown note or PDF, use its file menu or run **问这篇文档**.
-2. Choose a starter question or type your own. Enter sends and Shift+Enter inserts a line break. Click a citation to select its passage.
-3. Click **应用划线 / 应用批注** to write a highlight into the note or PDF.
+2. Choose a starter question or type your own. Enter sends and Shift+Enter inserts a line break. Ordinary Q&A uses read-only document tools. Click a citation to select its passage. If the source has changed, the reader checks the saved excerpt against the current document before jumping.
+3. Click **应用划线 / 应用批注** to write a suggested highlight into the note or PDF. Tab from an applied highlight to its undo button. For a batch reading run, reopen its conversation to undo the recorded annotations.
 4. Select text → popup / right-click for **问 AI / 解释 / 翻译**.
-5. Open **阅读工具和快捷提问** beside the model selector for **总结全文** or **通读并标注全文**.
+5. Open **阅读工具和快捷提问** beside the model selector for **总结全文** or **阅读并标注重点章节**. Enabling **深读** changes the reading action to **深读并标注全文**.
 6. Open **对话选项 → 将对话存为笔记** to save the conversation to a sibling note.
 7. In a Markdown editor, run **插入目录（当前章节）** or **插入目录（仅下一层标题）** to insert links to the headings below the cursor.
 8. Select text and choose **选色高亮** from the editor menu, or run a color command directly. To erase a manual highlight, place the cursor inside it and run **移除手动高亮**. Both tools work offline.
 
-The title above the chat opens searchable recent conversations. Filter by the current document, or use **+** for another conversation about the same source. Browsing other notes keeps the conversation and streaming reply in place. Choose **引用到当前对话** on selected Markdown text to bring a passage into the composer. Conversation files are stored under `<config>/plugins/ai-reader/conversations/`. Existing histories in the old cache are imported on first use.
+Home and the chat panel both resume the last selected conversation with content. Interrupted questions keep their quoted passage and the partial reply for retry. The title above the chat opens searchable recent conversations. Filter by the document named on the filter button, or use **+** for another conversation about the same source. Browsing other notes keeps the conversation and streaming reply in place. Choose **引用到当前对话** on selected Markdown text to bring a passage into the composer. Conversation files are stored under `<config>/plugins/ai-reader/conversations/`. Existing histories in the old cache are imported on first use.
 
 Run **插入或转换提示块** or use the editor context menu to wrap selected lines in a native Obsidian callout. On a callout header the command changes its type while preserving the title and fold state. **管理提示块样式** assigns a color and icon to a built-in or custom type.
 

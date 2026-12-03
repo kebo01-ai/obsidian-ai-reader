@@ -5,7 +5,8 @@
  * glass popover, with copy and write-to-note actions. */
 import { Component, Editor, MarkdownRenderer, MarkdownView, Menu, Notice, setIcon, TFile } from "obsidian";
 import type AIReaderPlugin from "./ai-reader/plugin";
-import { ChatMessage } from "./types";
+import { historyForModel } from "./ai-reader/citation-evidence";
+import { Block, ChatMessage } from "./types";
 import { onWorkspaceDocument } from "./ai-reader/workspace-documents";
 import { buildRetrievedContext } from "./retrieval";
 
@@ -63,9 +64,10 @@ function explainToSidebar(plugin: AIReaderPlugin, file: TFile | null, text: stri
 export async function explainMessages(plugin: AIReaderPlugin, file: TFile | null, text: string): Promise<ChatMessage[]> {
   const lang = plugin.settings.language || "中文";
   let ctx = "";
+  let blocks: Block[] = [];
   if (file) {
     try {
-      const blocks = await plugin.markdownBlocks.get(file);
+      blocks = await plugin.markdownBlocks.get(file);
       ctx = buildRetrievedContext(blocks, text, Number(plugin.settings.maxChars) || 60000);
     } catch { /* The selected passage can still be explained on its own. */ }
   }
@@ -75,7 +77,7 @@ export async function explainMessages(plugin: AIReaderPlugin, file: TFile | null
     ". 2-4 sentences. The context and prior conversation are BACKGROUND only — use them to stay consistent, but answer by explaining the selected passage directly. Do NOT comment on, apologise for, or correct earlier messages." +
     (ctx ? "\n\n## 相关段落\n" + ctx : "");
   const messages: ChatMessage[] = [{ role: "system", content: sys }];
-  for (const m of hist.slice(-8)) if (m && m.role && m.content) messages.push({ role: m.role, content: m.content });
+  for (const m of hist.slice(-8)) if (m && m.role && m.content) messages.push(historyForModel(m, blocks));
   messages.push({ role: "user", content: "只解释下面这段原文（可参考上下文，但不要评论之前的对话）：\n“" + text + "”" });
   return messages;
 }

@@ -24,7 +24,6 @@ export function splitSentences(text: string): { text: string; start: number; end
 }
 
 const norm = (t: string) => t.replace(/\s+/g, " ").trim();
-const clip = (t: string) => (t.length > 2000 ? t.slice(0, 2000) + "…" : t);
 
 function lineStarts(text: string): number[] {
   const starts = [0];
@@ -50,13 +49,19 @@ export function parseMarkdownBlocks(text: string): Block[] {
   const blocks: Block[] = [];
   const ref = { id: 0 };
   const push = (type: Block["type"], raw: string, startOffset: number, endOffset: number, src?: string) => {
-    const t = clip(norm(raw));
+    const t = type === "math" || type === "table" || type === "code" ? raw : norm(raw);
     if (!t && type !== "image") return;
     const line = lineAt(starts, startOffset);
     blocks.push({ id: ref.id++, type, text: t, startOffset, endOffset, line, endLine: lineAt(starts, Math.max(startOffset, endOffset - 1)), src, pageLabel: String(line + 1) });
   };
 
   const lines = text.split("\n");
+  const isTableStart = (row: number) => {
+    const delimiter = lines[row + 1];
+    if (!lines[row].includes("|") || !delimiter?.includes("|")) return false;
+    const cells = delimiter.trim().replace(/^\||\|$/g, "").split("|");
+    return cells.every(cell => /^:?-+:?$/.test(cell.trim()));
+  };
   let i = 0;
   let offset = 0;
   const lineLen = (s: string) => s.length + 1; // +1 for the stripped "\n"
@@ -101,9 +106,9 @@ export function parseMarkdownBlocks(text: string): Block[] {
     }
 
     // table: row + delimiter
-    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /\|/.test(lines[i + 1]) && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && /-/.test(lines[i + 1])) {
+    if (isTableStart(i)) {
       let j = i; let end = offset;
-      while (j < lines.length && /^\s*\|.*\|\s*$/.test(lines[j])) { end += lineLen(lines[j]); j++; }
+      while (j < lines.length && lines[j].includes("|") && !HEADING.test(lines[j])) { end += lineLen(lines[j]); j++; }
       push("table", text.slice(lineStart, Math.min(end, text.length)), lineStart, Math.min(end, text.length));
       for (let k = i; k < j; k++) offset += lineLen(lines[k]);
       i = j; continue;
@@ -117,7 +122,7 @@ export function parseMarkdownBlocks(text: string): Block[] {
     while (j < lines.length) {
       const lj = lines[j];
       if (!lj.trim()) break;
-      if (HEADING.test(lj) || /^\s*(`{3,}|~{3,})/.test(lj) || /^\s*\$\$/.test(lj) || IMG_EMBED.test(lj) || IMG_MD.test(lj)) break;
+      if (isTableStart(j) || HEADING.test(lj) || /^\s*(`{3,}|~{3,})/.test(lj) || /^\s*\$\$/.test(lj) || IMG_EMBED.test(lj) || IMG_MD.test(lj)) break;
       pEnd += lineLen(lj); j++;
     }
     const pStart = lineStart;
@@ -138,15 +143,22 @@ export function parseMarkdownBlocks(text: string): Block[] {
 
 export function figKind(type: string): string { return type === "image" ? "图" : type === "table" ? "表" : "公式"; }
 
-export function figIndex(blocks: Block[]): string {
+export function figIndex(blocks: Block[], budget = Infinity): string {
+  const heading = "\n\nFigures/tables/formulas index:\n";
+  let available = budget - heading.length;
+  if (available <= 0) return "";
   const figs: string[] = [];
   for (const b of blocks) {
     if ((b.type === "image" || b.type === "table" || b.type === "math") && hasLoc(b)) {
-      figs.push("[B" + b.id + " " + locLabel(b) + "] " + figKind(b.type) + (b.text ? ": " + b.text.slice(0, 60) : ""));
+      const preview = b.text.slice(0, 60).replace(/\s+/g, " ").trim();
+      const line = `[B${b.id} ${locLabel(b)}] ${figKind(b.type)}${preview ? ": " + preview : ""}`;
+      if (line.length > available) break;
+      figs.push(line);
+      available -= line.length + 1;
       if (figs.length === 80) break;
     }
   }
-  return figs.length ? "\n\nFigures/tables/formulas index:\n" + figs.join("\n") : "";
+  return figs.length ? heading + figs.join("\n") : "";
 }
 
 // Parsed arrays represent a single document revision. Citations and tools can
@@ -168,7 +180,7 @@ export function buildSections(blocks: Block[]): Section[] {
   const start = (title: string, page: string) => { cur = { index: 0, title, page, blockIds: [] }; sections.push(cur); };
   for (const b of blocks || []) {
     if (b.type === "heading") { start((b.text || "（无标题）").slice(0, 80), b.pageLabel); continue; }
-    if (b.type === "image" || b.type === "math") continue;
+    if (b.type === "image") continue;
     if (!hasLoc(b) || !b.text) continue;
     if (!cur) start("前言 / 摘要", b.pageLabel);
     cur.blockIds.push(b.id);

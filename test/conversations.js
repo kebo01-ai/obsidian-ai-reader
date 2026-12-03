@@ -15,11 +15,11 @@ function appFixture(files = []) {
     loadLocalStorage: k => state.get(k), saveLocalStorage: (k, v) => state.set(k, structuredClone(v))};
 }
 exports.appFixture = appFixture;
-exports.run = async ({Conversations, cachedConversationMetadata, legacyCacheKey}) => {
+exports.run = async ({Conversations, cachedConversationCatalog, legacyCacheKey}) => {
   const source = {path: "Library/论文 A.md"};
   const app = appFixture([source]), a = app.vault.adapter;
   // The homepage only reads cached headers, even before the plugin initializes.
-  assert.equal(cachedConversationMetadata(app, "ai-reader"), undefined);
+  assert.equal(cachedConversationCatalog(app, "ai-reader"), undefined);
   const plugin = ".obsidian/plugins/ai-reader", cache = plugin + "/cache";
   await a.mkdir(cache);
   const old = cache + "/" + legacyCacheKey(source.path) + "-chat.json";
@@ -36,19 +36,20 @@ exports.run = async ({Conversations, cachedConversationMetadata, legacyCacheKey}
   assert.notEqual(more.id, item.id);
   store.select(item.id);
   const before = await a.read(old);
-  const r = store.rename("Library", "Papers");
+  const r = store.rename("Library", "Papers", true);
   await r;
   assert.equal(item.path, "Papers/论文 A.md");
   const w1 = store.save(item, messages), w2 = store.save(item, []);
   await Promise.all([w1, w2]);
-  const cached = cachedConversationMetadata(app, "ai-reader");
-  assert.equal(cached.length, 3);
-  assert.ok(cached.every(header => !("messages" in header)));
+  const cached = cachedConversationCatalog(app, "ai-reader");
+  assert.equal(cached.items.length, 2);
+  assert.notEqual(cached.lastId, item.id);
+  assert.ok(cached.items.every(header => !("messages" in header)));
   const reopened = new Conversations(app, "ai-reader");
   await reopened.ready();
-  assert.equal(reopened.lastId, item.id);
-  assert.equal(reopened.recent("Papers/论文 A.md").length, 2);
-  assert.equal(reopened.items.size, 3);
+  assert.equal(reopened.lastId, cached.lastId);
+  assert.equal(reopened.recent("Papers/论文 A.md").length, 1);
+  assert.equal(reopened.items.size, 2);
   assert.deepEqual(await reopened.messages(item), []);
   assert.equal(await a.read(old), before);
   // A warm catalog validates headers in bounded batches and rereads only files
@@ -84,5 +85,56 @@ exports.run = async ({Conversations, cachedConversationMetadata, legacyCacheKey}
   await partial.ready();
   assert.deepEqual([...partial.items.keys()], order.filter(id => id !== changed.id));
   assert.deepEqual(errors, [[unavailable, missing]]);
+  const legacyApp = appFixture(), adapter = legacyApp.vault.adapter;
+  const dir = plugin + "/conversations", headers = {};
+  await adapter.mkdir(dir);
+  for (const [id, turns] of [["empty", []], ["real", [{role:"user", content:"新对话"}]]]) {
+    const header = {id, title:"新对话", path:"Papers/X.md", updated:1};
+    const p = dir + "/" + id + ".json";
+    await adapter.write(p, JSON.stringify({...header, version:1, messages:turns}));
+    headers[id] = {...await adapter.stat(p), item:header};
+  }
+  legacyApp.saveLocalStorage("ai-reader:conversations-v1", {cache:headers, lastId:"empty"});
+  assert.equal(cachedConversationCatalog(legacyApp, "ai-reader").items.length, 0);
+  let sourceReads = 0;
+  const diskRead = adapter.read;
+  adapter.read = p => { sourceReads++; return diskRead(p); };
+  const migration = new Conversations(legacyApp, "ai-reader");
+  await migration.ready();
+  assert.equal(sourceReads, 2);
+  assert.deepEqual([...migration.items.keys()], ["real"]);
+  assert.equal(migration.lastId, "real");
+  await new Conversations(legacyApp, "ai-reader").ready();
+  assert.equal(sourceReads, 2);
+  const draft = migration.draft("Papers/B.md");
+  migration.select(draft.id);
+  assert.equal(migration.lastId, "real");
+  await migration.save(draft, messages);
+  assert.equal(migration.lastId, draft.id);
+  let broadcasts = 0;
+  legacyApp.workspace = {trigger() { broadcasts++; }};
+  const updated = draft.updated;
+  await migration.save(draft, [messages[0], {role:"assistant", content:"partial"}], "checkpoint");
+  assert.equal(broadcasts, 0);
+  assert.equal(draft.updated, updated);
+  assert.equal((await migration.messages(draft))[1].content, "partial");
+  migration.select("real");
+  await migration.save(draft, messages);
+  assert.equal(migration.lastId, "real");
+  await migration.rename("Papers/X.md", "Papers/X.txt", false);
+  assert.equal(migration.items.get("real").path, "Papers/X.txt");
+  await migration.rename("Papers/X.txt", "Papers/X.PDF", false);
+  assert.equal(migration.items.get("real").path, "Papers/X.PDF");
+
+  const coldApp = appFixture(), coldAdapter = coldApp.vault.adapter;
+  await coldAdapter.mkdir(dir);
+  for (let n = 0; n < 500; n++) await coldAdapter.write(dir + "/" + n + ".json", "{}");
+  const calls = [];
+  for (const method of ["exists","mkdir","list","stat","write","read"]) {
+    const original = coldAdapter[method];
+    coldAdapter[method] = (...args) => { calls.push(method); return original(...args); };
+  }
+  await new Conversations(coldApp, "ai-reader").rename("figure.png", "diagram.png", false);
+  assert.deepEqual(calls, []);
   console.log("Conversation migration, restart, folder rename and ordered writes OK");
 };

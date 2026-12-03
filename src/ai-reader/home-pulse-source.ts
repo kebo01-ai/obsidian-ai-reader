@@ -1,5 +1,5 @@
 import { App, Events, TAbstractFile, TFile, TFolder } from "obsidian";
-import { cachedConversationMetadata, Conversation, CONVERSATION_CATALOG_CHANGED } from "./conversations";
+import { cachedConversationCatalog, Conversation, CONVERSATION_CATALOG_CHANGED } from "./conversations";
 import { PulseIndex } from "./home-pulse-data";
 
 /** One active metadata index for the host's Home and embedded chart views. */
@@ -27,8 +27,8 @@ export class HomePulseSource {
     };
   }
 
-  setConversations(records: Iterable<Conversation>) {
-    this.index.setConversations(records);
+  setConversations(records: Iterable<Conversation>, lastId?: string) {
+    this.index.setConversations(records, lastId);
     this.hasCatalog = true;
     this.notify();
   }
@@ -55,8 +55,8 @@ export class HomePulseSource {
         this.notify(); // The selected day's paths and display names can change.
       }),
     ];
-    const chatEvent = (workspace as Events).on(CONVERSATION_CATALOG_CHANGED, (items: Map<string, Conversation>) => {
-      this.setConversations(items.values());
+    const chatEvent = (workspace as Events).on(CONVERSATION_CATALOG_CHANGED, (items: Map<string, Conversation>, lastId: string) => {
+      this.setConversations(items.values(), lastId);
     });
     const midnight = () => {
       const next = new Date();
@@ -85,8 +85,8 @@ export class HomePulseSource {
           return;
         }
         if (!this.hasCatalog) {
-          const cached = cachedConversationMetadata(this.app, this.pluginId);
-          if (cached) this.setConversations(cached);
+          const cached = cachedConversationCatalog(this.app, this.pluginId);
+          if (cached) this.setConversations(cached.items, cached.lastId);
         }
         this.ready = true;
         this.notify();

@@ -30,7 +30,7 @@ module.exports = async ({MarkdownBlocks, buildRetrievedContext, runFormulaNode, 
   const first = new Promise(resolve=>{release=resolve;}); const saved=[];
   const persist = new Persist({vault:{configDir:".obsidian",adapter:{
     exists:async()=>true,write:async(_,text)=>{if(!saved.length){notify();await first;}saved.push(JSON.parse(text).mtime);},
-    read:async()=>JSON.stringify({mtime:2,size:9,blocks:["new"]}),
+    read:async()=>JSON.stringify({version:2,mtime:2,size:9,blocks:["new"]}),
   }}}, "ai-reader");
   const w1=persist.saveBlocks("doc",1,[],5);await waiting;
   const w2=persist.saveBlocks("doc",2,[],9),reading=persist.loadBlocks("doc",2,9);
