@@ -47,7 +47,7 @@ class DocumentPicker extends FuzzySuggestModal<TFile> {
 export function renderHomeStudio(root: HTMLElement, app: App, home: TFile, motto: string,
   openDocument: (file: TFile) => void, openHistory: () => void) {
   root.empty();
-  const panel = root.createEl("section", {cls: "air-studio", attr: {"aria-label": "AI Reader 研究工作台"}});
+  const panel = root.createEl("section", {cls: "air-studio"});
   drawContours(panel.createEl("canvas", {cls: "air-studio-print", attr: {"aria-hidden": "true"}}));
   const body = panel.createDiv("air-studio-body");
   const brand = body.createDiv("air-studio-brand");

@@ -97,7 +97,8 @@ textarea.air-home-private { width: 100%; height: min(52vh, 28rem); resize: verti
 /* The studio owns its cover. Keep note properties accessible in source mode. */
 .air-homepage.markdown-preview-view:has(.air-studio) .mod-header .metadata-container,
 .air-homepage.markdown-preview-view:has(.air-studio) .mod-header .mk-inline-context,
-.air-home-live:has(.air-studio) .mk-inline-context { display: none; }
+.air-home-live:has(.air-studio) .mk-inline-context,
+.markdown-source-view.is-live-preview.air-homepage .air-home-live:has(.air-studio) .cm-sizer > .metadata-container { display: none; }
 
 .air-studio {
   position: relative; isolation: isolate; overflow: hidden; container-type: inline-size;
