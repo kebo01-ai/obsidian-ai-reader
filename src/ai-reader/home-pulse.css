@@ -61,6 +61,9 @@
 .air-pulse-trend svg polygon { fill: currentColor; opacity: .13; }
 .air-pulse-trend svg polyline { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .air-pulse-viewport { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; padding: 3px; margin: -3px; }
+@container pulse (max-width: 36rem) {
+  .air-pulse-viewport { padding-bottom: 10px; overflow-y: hidden; }
+}
 .air-pulse-chart {
   --cell-gap: 3px;
   --cell-height: clamp(8px, 1.48cqi, 14px);
@@ -73,6 +76,10 @@
 .air-pulse-weekdays { grid-column: 1; grid-row: 2; display: grid; grid-template-rows: repeat(7, var(--cell-height)); gap: var(--cell-gap); align-items: center; text-align: center; }
 .air-pulse-grid {
   grid-row: 2; grid-template-rows: repeat(7, var(--cell-height));
+}
+.air-pulse-weekdays {
+  position: sticky; left: 0; z-index: 1; background: var(--background-primary);
+  box-shadow: -3px 0 var(--background-primary), 3px 0 var(--background-primary);
 }
 .air-pulse-weekdays span { line-height: var(--cell-height); }
 .air-pulse-chart[data-range="90"] {
