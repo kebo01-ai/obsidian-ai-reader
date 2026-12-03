@@ -1,0 +1,163 @@
+.air-pulse-embed {
+  --air-home-line: var(--background-modifier-border);
+  padding: clamp(12px, 2%, 20px); border: 1px solid var(--air-home-line); border-radius: 12px;
+  background: var(--background-primary);
+}
+.air-pulse-embed .air-pulse h2 { margin: 0; font: 600 15px/1.5 var(--font-interface); }
+.air-pulse {
+  --pulse-ink: #35776b;
+  --pulse-0: color-mix(in srgb, var(--pulse-ink) 7%, var(--background-primary));
+  --pulse-1: #badbc9;
+  --pulse-2: #83bc9c;
+  --pulse-3: #489574;
+  --pulse-4: #286c59;
+  color: var(--text-normal);
+  container: pulse / inline-size;
+  font-family: var(--font-interface);
+  font-variant-numeric: tabular-nums;
+}
+.theme-dark .air-pulse {
+  --pulse-ink: #99ddbc;
+  --pulse-0: color-mix(in srgb, var(--pulse-ink) 10%, var(--background-primary));
+  --pulse-1: #345647;
+  --pulse-2: #488266;
+  --pulse-3: #74b38b;
+  --pulse-4: #b2ebbf;
+}
+.air-pulse [hidden] { display: none !important; }
+.air-pulse-head, .air-pulse-heading, .air-pulse-summary, .air-pulse-metrics, .air-pulse-caption, .air-pulse-legend,
+.air-pulse-footer, .air-pulse-footer button, .air-pulse-detail-head, .air-pulse-source, .air-pulse-pages {
+  display: flex; align-items: center;
+}
+.air-pulse-head, .air-pulse-summary, .air-pulse-caption { justify-content: space-between; gap: 8px; }
+.air-pulse-heading { gap: 8px; }
+.air-pulse svg { display: block; }
+.air-pulse-glyph { color: var(--pulse-ink); }
+.air-pulse-glyph svg { width: 18px; height: 18px; }
+.air-pulse button { cursor: pointer; }
+.air-pulse button:focus-visible { outline: 2px solid var(--pulse-ink); outline-offset: 2px; }
+.air-pulse-range {
+  display: flex; padding: 2px; gap: 1px; border-radius: 8px; background: var(--background-secondary);
+  border: 1px solid var(--air-home-line);
+}
+.air-pulse .air-pulse-range button {
+  height: auto; min-height: 24px; border: 0; border-radius: 5px; padding: 2px 8px; box-shadow: none;
+  background: none; color: var(--text-muted); font: 520 11px/1.4 var(--font-interface);
+}
+.air-pulse .air-pulse-range button[aria-pressed="true"] {
+  color: var(--text-normal); background: var(--background-primary); box-shadow: 0 1px 3px rgb(24 47 35 / 14%);
+}
+/* Keep the rows below the chart in place while Obsidian restores the workspace. */
+.air-pulse[aria-busy="true"] .air-pulse-summary { min-height: 48px; }
+.air-pulse[aria-busy="true"] .air-pulse-viewport { min-height: clamp(96px,17cqi,135px); }
+.air-pulse-summary { margin: 14px 0 16px; }
+.air-pulse-metrics { gap: clamp(12px, 4cqi, 36px); }
+.air-pulse-stat { display: grid; gap: 4px; }
+.air-pulse-stat strong { font: 570 clamp(21px,4.9cqi,33px)/1 var(--font-interface); letter-spacing: -.055em; }
+.air-pulse-stat:first-child strong { color: var(--pulse-ink); }
+.air-pulse-stat span, .air-pulse-trend span, .air-pulse-caption, .air-pulse-pages { color: var(--text-muted); font: 450 11px/1.45 var(--font-interface); }
+.air-pulse-trend { display: grid; justify-items: end; gap: 2px; color: var(--pulse-ink); }
+.air-pulse-trend svg { width: clamp(56px, 18cqi, 112px); height: auto; overflow: visible; }
+.air-pulse-trend svg polygon { fill: currentColor; opacity: .13; }
+.air-pulse-trend svg polyline { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.air-pulse-viewport { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; padding: 3px; margin: -3px; }
+.air-pulse-chart {
+  --cell-gap: 3px;
+  --cell-height: clamp(8px, 1.48cqi, 14px);
+  display: grid; grid-template: auto auto / 13px minmax(0, 1fr); align-items: start; gap: 4px 6px;
+  min-width: calc(var(--weeks) * (7px + var(--cell-gap)) + 16px);
+}
+.air-pulse-grid, .air-pulse-months { grid-column: 2; display: grid; grid-template-columns: repeat(var(--weeks), minmax(0, 1fr)); gap: var(--cell-gap); }
+.air-pulse-months { grid-row: 1; }
+.air-pulse-months span, .air-pulse-weekdays span { font: 450 10px/1.3 var(--font-interface); color: var(--text-muted); white-space: nowrap; }
+.air-pulse-weekdays { grid-column: 1; grid-row: 2; display: grid; grid-template-rows: repeat(7, var(--cell-height)); gap: var(--cell-gap); align-items: center; text-align: center; }
+.air-pulse-grid {
+  grid-row: 2; grid-template-rows: repeat(7, var(--cell-height));
+}
+.air-pulse-weekdays span { line-height: var(--cell-height); }
+.air-pulse-chart[data-range="90"] {
+  --cell-height: clamp(11px, 2.7cqi, 20px);
+  max-width: 30rem;
+}
+.air-pulse .air-pulse-cell, .air-pulse-swatch {
+  border: 0; border-radius: 2px; background: var(--pulse-cell-color); box-shadow: none;
+}
+.air-pulse .air-pulse-cell { min-width: 0; min-height: 0; height: 100%; width: 100%; margin: 0; padding: 0; }
+.air-pulse [data-level="0"] { --pulse-cell-color: var(--pulse-0); }
+.air-pulse [data-level="1"] { --pulse-cell-color: var(--pulse-1); }
+.air-pulse [data-level="2"] { --pulse-cell-color: var(--pulse-2); }
+.air-pulse [data-level="3"] { --pulse-cell-color: var(--pulse-3); }
+.air-pulse [data-level="4"] { --pulse-cell-color: var(--pulse-4); }
+.air-pulse .air-pulse-cell:is(:hover,[aria-pressed="true"]) { outline: 1.5px solid var(--text-normal); outline-offset: 1px; }
+.air-pulse-caption { margin-block: 9px 12px; gap: 6px 12px; flex-wrap: wrap; font-size: 10.5px; }
+.air-pulse-legend { gap: 3px; margin-inline-start: auto; }
+.air-pulse-swatch { width: 9px; height: 9px; }
+.air-pulse-legend > span:first-child { margin-right: 2px; }
+.air-pulse-legend > span:last-child { margin-left: 2px; }
+.air-pulse-footer { border-top: 1px solid var(--air-home-line); padding-top: 7px; min-width: 0; gap: 8px; }
+.air-pulse-footer button, .air-pulse-detail button { border: 0; box-shadow: none; background: none; font: 500 12px/1.4 var(--font-interface); color: var(--text-muted); }
+.air-pulse-footer button { height: auto; min-height: 28px; padding: 3px 2px; gap: 5px; }
+.air-pulse-footer button:hover, .air-pulse-detail button:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.air-pulse-footer svg, .air-pulse-detail svg { flex: none; width: 14px; height: 14px; }
+.air-pulse-resume { min-width: 0; }
+.air-pulse-resume-label, .air-pulse-history { flex: none; }
+.air-pulse-history { margin-inline-start: auto; }
+.air-pulse-resume-title { max-width: 38ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); }
+.air-pulse-detail { border-block-start: 1px dashed var(--air-home-line); margin-block: 0 9px; padding-block-start: 8px; }
+.air-pulse-detail-head { gap: 8px; line-height: 1.4; }
+.air-pulse-detail-head strong { font: 620 12px/1.4 var(--font-interface); }
+.air-pulse-detail-head > span, .air-pulse-source small { font: 450 11px/1.4 var(--font-interface); color: var(--text-muted); }
+.air-pulse-detail-head button { margin-inline-start: auto; padding: 5px; height: auto; }
+.air-pulse-detail button.air-pulse-source { width: 100%; min-width: 0; height: auto; min-height: 30px; gap: 8px; padding: 3px 5px; text-align: start; }
+.air-pulse-source span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); }
+.air-pulse-source small { flex: none; margin-inline-start: auto; }
+.air-pulse-pages { justify-content: flex-end; gap: 6px; }
+.air-pulse-pages button { height: auto; min-height: 25px; padding: 2px 5px; }
+.air-pulse-pages button:disabled { opacity: .5; }
+@container pulse (max-width: 18rem) {
+  .air-pulse-summary { flex-wrap: wrap; }
+  .air-pulse-trend { justify-items: start; }
+  .air-pulse-caption { display: grid; }
+  .air-pulse-legend { margin-inline-start: 0; }
+}
+
+.air-pulse-head { flex-wrap: wrap; }
+.air-pulse-controls { display: flex; flex-wrap: wrap; gap: 5px 8px; margin-inline-start: auto; }
+.air-weeks { --week-notes: var(--pulse-3); --week-chats: #9473b2; min-width: 0; }
+.theme-dark .air-weeks { --week-chats: #bc9cdb; }
+.air-weeks-legend, .air-week-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; color: var(--text-muted); font: 500 11px/1.5 var(--font-interface); }
+.air-weeks-legend > :first-child { margin-inline-end: auto; }
+.air-weeks-legend > :not(:first-child)::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-inline-end: 4px; }
+.air-weeks-legend .air-week-notes::before, .air-week .air-week-notes { background: var(--week-notes); }
+.air-weeks-legend .air-week-chats::before, .air-week .air-week-chats { background: var(--week-chats); }
+.air-weeks-plot { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 7px; margin-block: 7px 8px; }
+.air-weeks-axis { display: flex; flex-direction: column; justify-content: space-between; height: 96px; text-align: end; }
+.air-weeks-viewport { overflow-x: auto; scrollbar-width: thin; padding: 2px; }
+.air-weeks-bars, .air-weeks-dates {
+  display: grid; grid-template-columns: repeat(var(--weeks),minmax(0,1fr)); min-width: calc(var(--weeks) * 9px); gap: 2px;
+}
+.air-weeks-bars { height: 96px; background: repeating-linear-gradient(to top,var(--air-home-line) 0 1px,transparent 1px 50%); }
+.air-weeks-dates, .air-weeks-axis { font: 450 10px/1.4 var(--font-interface); color: var(--text-muted); white-space: nowrap; }
+.air-weeks-dates { padding-block-start: 4px; }
+.air-weeks-bars button.air-week { width: 100%; height: 100%; min-width: 0; min-height: 0; border: 0; border-radius: 3px 3px 0 0;
+  display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 0; padding: 0; box-shadow: none; background: transparent; }
+.air-week > span { display: block; flex: none; pointer-events: none; }
+.air-week > :first-child { border-radius: 3px 3px 0 0; }
+.air-weeks .air-week:is(:hover,[aria-pressed="true"]) { background-color: var(--background-modifier-hover); outline: 1px dashed var(--pulse-ink); outline-offset: 0; }
+.air-week-caption strong { font-weight: 620; color: var(--text-normal); }
+.air-week-days { display: flex; flex-wrap: wrap; gap: 4px; margin-block-start: 5px; }
+.air-week-days button { display: inline-flex; align-items: center; gap: 6px; height: auto; min-height: 27px;
+  border: 1px solid var(--air-home-line); background: var(--background-secondary); padding: 3px 7px; box-shadow: none;
+  color: var(--text-muted); font: 450 11px/1.4 var(--font-interface); }
+.air-week-days button strong { color: var(--pulse-ink); }
+.air-week-days button:hover { background: var(--background-modifier-hover); }
+@media (forced-colors: active) {
+  .air-pulse [data-level] { forced-color-adjust: none; background: Canvas; border: 1px solid GrayText; }
+  .air-pulse [data-level="1"] { background: repeating-linear-gradient(45deg,Canvas 0 3px,CanvasText 3px 4px); }
+  .air-pulse [data-level="2"] { background: repeating-linear-gradient(45deg,Canvas 0 2px,CanvasText 2px 4px); }
+  .air-pulse [data-level="3"] { background: CanvasText; }
+  .air-pulse [data-level="4"] { background: Highlight; }
+  .air-pulse .air-pulse-cell:is(:focus-visible,[aria-pressed="true"]) { outline: 2px solid Highlight; }
+  .air-weeks { --week-notes: CanvasText; --week-chats: Highlight; }
+  .air-week > span, .air-weeks-legend span::before { forced-color-adjust: none; }
+}

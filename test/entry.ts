@@ -36,7 +36,9 @@ export { registerHomepage } from "../src/ai-reader/homepage";
 export { ToolbarSettingsStore } from "../src/ai-reader/toolbar-settings";
 
 export { Conversations, cachedConversationMetadata } from "../src/ai-reader/conversations";
-export { conversationActivity } from "../src/ai-reader/home-activity";
+export { PulseIndex, dayNumber } from "../src/ai-reader/home-pulse-data";
+export { HomeActivity } from "../src/ai-reader/home-activity";
+export { summarizeWeeks } from "../src/ai-reader/home-pulse-weeks";
 export { legacyCacheKey } from "../src/persist";
 export { readPins, updatePins, validatePin } from "../src/ai-reader/home-pins";
 export { localEndpoint, probeMcp } from "../src/ai-reader/home-mcp";

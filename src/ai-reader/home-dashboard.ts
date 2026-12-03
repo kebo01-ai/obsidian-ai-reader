@@ -1,6 +1,7 @@
 import { App, MarkdownRenderChild, Modal, Notice, TFile, setIcon } from "obsidian";
 import type MakeMDPlugin from "../main";
 import { openWorkbenchTools } from "./workbench-tools";
+import { HomeActivity } from "./home-activity";
 import { HomeStudio } from "./home-studio";
 import { Pin, readPins, updatePins } from "./home-pins";
 import { openPrivateHome } from "./home-private";
@@ -202,6 +203,8 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
       };
       ctx.addChild(new HomeStudio(el, plugin.app, file, lines.join(" "), plugin.manifest.id,
         () => plugin.aiReader, selected => void open(selected), () => openWorkbenchTools(plugin)));
+    } else if (mode === "pulse") {
+      ctx.addChild(new HomeActivity(el.createDiv("air-pulse-embed"), plugin.app, plugin.manifest.id, () => plugin.aiReader));
     } else if (source.trimStart().startsWith("<!-- ai-reader:pins -->")) {
       renderShortcuts(el, source, plugin.app, file);
     } else {

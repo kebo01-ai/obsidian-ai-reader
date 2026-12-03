@@ -14,6 +14,7 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   await esbuild.build({
     entryPoints: [path.join(__dirname, "entry.ts")],
     bundle: true, format: "cjs", platform: "node",
+    loader: { ".svg": "text" },
     outfile: path.join(__dirname, "_bundle.cjs"), logLevel: "silent",
     external: ["pdf-lib", "electron", "@codemirror/state", "@codemirror/view"],
     plugins: [{
@@ -43,6 +44,7 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   await require("./workspace")(m, ok, eq);
   await require("./homepage")(m);
   await require("./home-dashboard")(m);
+  await require("./home-pulse")(m);
   await require("./editing-toolbar")(m);
   await require("./conversations").run(m);
   await require("./chat")(m);

@@ -147,6 +147,7 @@ import { homeLivePreview } from "./ai-reader/home-live-preview";
 import { registerWorkbenchTools } from "./ai-reader/workbench-tools";
 import { registerHomeDashboard } from "./ai-reader/home-dashboard";
 import "./ai-reader/home-dashboard.css";
+import "./ai-reader/home-pulse.css";
 import "./ai-reader/home-library.css";
 import { openHomepage, registerHomepage } from "./ai-reader/homepage";
 import type { AIReaderSettings } from "./types";

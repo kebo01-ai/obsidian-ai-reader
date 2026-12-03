@@ -154,6 +154,7 @@ esbuild.build({
 	format: 'cjs',
   loader: {
     '.ttf': 'base64',
+    '.svg': 'text',
   },
 	target: 'es2020',
 	logLevel: "info",

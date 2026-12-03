@@ -1,31 +1,47 @@
-/* AI 工作台 — quiet surfaces and clear interaction states for an Obsidian vault. */
+/* A static landscape behind the desktop shell; note text has its own reading surface. */
 body.theme-light {
-  --background-primary: #ffffff;
-  --background-primary-alt: #f8f8fb;
-  --background-secondary: #f1f2f6;
-  --background-secondary-alt: #e9ebf1;
-  --background-modifier-border: #dfe1e8;
-  --background-modifier-border-hover: #c6cad5;
-  --background-modifier-hover: rgb(85 88 110 / 8%);
-  --text-normal: #282a34;
-  --text-muted: #606475;
-  --text-faint: #6b6f7d;
-  --awb-card-shadow: 0 1px 2px rgb(31 35 53 / 4%), 0 5px 14px rgb(31 35 53 / 4%);
-  --awb-overlay-shadow: 0 12px 48px rgb(31 35 53 / 15%);
+  --background-primary: #fcfcfa;
+  --background-primary-alt: #f3f5f3;
+  --background-secondary: #eaf0ef;
+  --background-secondary-alt: #e0e7e7;
+  --background-modifier-border: #d6deda;
+  --background-modifier-border-hover: #b6c4c0;
+  --background-modifier-hover: rgb(46 76 74 / 9%);
+  --text-normal: #222e30;
+  --text-muted: #4f6062;
+  --text-faint: #607174;
+  --awb-sky: linear-gradient(148deg, #b5d6d0 1%, #e4eae8 38%, #d8d9ee 71%, #e3d8cb 100%);
+  --awb-light: radial-gradient(ellipse at 2% 91%, rgb(112 172 164 / 66%), transparent 44%);
+  --awb-sidebar: rgb(244 249 247 / 46%);
+  --awb-ribbon: rgb(228 240 237 / 38%);
+  --awb-tab: rgb(255 255 251 / 78%);
+  --awb-edge: rgb(255 255 255 / 85%);
+  --awb-overlay: rgb(250 253 250 / 92%);
+  --awb-page-light: radial-gradient(ellipse 90% 28rem at 98% 0%, rgb(217 225 236 / 32%), transparent 73%);
+  --awb-card-shadow: 0 1px 2px rgb(31 50 53 / 5%), 0 5px 14px rgb(31 50 53 / 5%);
+  --awb-overlay-shadow: inset 0 1px var(--awb-edge), 0 2px 5px rgb(28 47 54 / 12%), 0 14px 42px rgb(28 47 54 / 16%);
 }
 body.theme-dark {
-  --background-primary: #21232b;
-  --background-primary-alt: #272a33;
-  --background-secondary: #191b22;
-  --background-secondary-alt: #14161b;
-  --background-modifier-border: #373a45;
-  --background-modifier-border-hover: #4b5060;
-  --background-modifier-hover: rgb(198 203 223 / 8%);
-  --text-normal: #e9eaf1;
-  --text-muted: #b1b4c3;
-  --text-faint: #979bab;
-  --awb-card-shadow: 0 2px 9px rgb(0 0 0 / 16%);
-  --awb-overlay-shadow: 0 14px 48px rgb(0 0 0 / 32%);
+  --background-primary: #141c24;
+  --background-primary-alt: #1b2530;
+  --background-secondary: #172330;
+  --background-secondary-alt: #101923;
+  --background-modifier-border: #35434c;
+  --background-modifier-border-hover: #50636f;
+  --background-modifier-hover: rgb(181 215 220 / 10%);
+  --text-normal: #eaf1ee;
+  --text-muted: #b3c3c4;
+  --text-faint: #99abae;
+  --awb-sky: linear-gradient(148deg, #34465b 1%, #172632 38%, #3b3654 72%, #252333 100%);
+  --awb-light: radial-gradient(ellipse at 2% 91%, rgb(58 145 134 / 69%), transparent 47%);
+  --awb-sidebar: rgb(16 28 38 / 45%);
+  --awb-ribbon: rgb(12 22 31 / 31%);
+  --awb-tab: rgb(53 68 79 / 90%);
+  --awb-edge: rgb(198 229 232 / 20%);
+  --awb-overlay: rgb(29 42 51 / 94%);
+  --awb-page-light: radial-gradient(ellipse 90% 28rem at 98% 0%, rgb(83 80 133 / 19%), transparent 73%);
+  --awb-card-shadow: 0 2px 9px rgb(0 0 0 / 17%);
+  --awb-overlay-shadow: inset 0 1px var(--awb-edge), 0 2px 6px rgb(2 9 16 / 30%), 0 14px 48px rgb(2 9 16 / 44%);
 }
 body {
   --awb-selection: color-mix(in srgb, var(--interactive-accent) 11%, var(--background-secondary));
@@ -79,12 +95,12 @@ body:not(.is-mobile) .prompt .suggestion-item.is-selected {
 }
 
 body:not(.is-mobile) .mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-header-container {
-  --tab-container-background: color-mix(in srgb, var(--background-secondary) 76%, var(--background-primary));
+  --tab-container-background: transparent;
   --tab-background-active: transparent;
   --tab-outline-width: 0px;
   --tab-curve: 0px;
   --tab-divider-color: transparent;
-  --tab-inner-background-active: var(--background-primary);
+  --tab-inner-background-active: var(--awb-tab);
   --tab-inner-border-width: 1px;
   --tab-inner-border-color-active: var(--background-modifier-border);
   --tab-inner-background-hover: var(--background-modifier-hover);
@@ -130,4 +146,76 @@ body .workspace-leaf-content[data-type="markdown"] > .view-content {
 }
 body:not(.is-mobile) .mod-root .markdown-reading-view .markdown-rendered a.internal-link {
   text-underline-offset: .16em;
+}
+
+/* One contour drawing anchored to the window, continuous across ribbon and sidebar. */
+body:not(.is-mobile) {
+  --awb-contours: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 230' fill='none' stroke='%237daba8' stroke-opacity='.50' stroke-width='1'%3E%3Cpath d='M-12 90C42 86 39 30 110 35s56 52 92 57 44-20 93-7 44 37 97 25M-12 102C44 98 45 40 111 46s52 52 90 58 48-21 94-10 49 40 97 28M-12 115c59-6 62-65 125-56s51 54 87 58 50-20 93-10 52 40 99 30M-12 129c62-7 68-64 126-58s49 52 87 58 51-20 91-11 54 41 100 32M-12 144c65-9 74-64 129-57s45 50 86 55 49-20 89-12 56 41 100 34M-12 161c69-13 78-66 131-60s44 49 85 54 48-19 88-12 58 42 100 34M-12 178c73-15 84-67 132-61s44 48 85 52 48-19 87-13 60 41 100 36M-12 198c79-17 87-70 136-65s39 48 83 51 46-18 85-14 59 40 100 36'/%3E%3C/svg%3E");
+  --ribbon-background: var(--awb-ribbon);
+  --ribbon-background-collapsed: var(--awb-ribbon);
+  --titlebar-background: transparent;
+  --titlebar-background-focused: transparent;
+  --menu-background: var(--awb-overlay);
+  --prompt-background: var(--awb-overlay);
+}
+body:not(.is-mobile) .workspace {
+  background-color: var(--background-secondary);
+  background-image: var(--awb-contours), var(--awb-light), var(--awb-sky);
+  background-repeat: no-repeat;
+  background-size: clamp(300px, 31vw, 520px) auto, cover, cover;
+  background-position: left -45px bottom -32px, center, center;
+}
+/* Retain the host window's native translucency when explicitly enabled in Obsidian. */
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+  body.is-translucent:not(.is-fullscreen, .is-mobile) .workspace {
+    background-color: transparent;
+    background-image: var(--awb-contours), var(--awb-light);
+  }
+}
+body:not(.is-mobile) .workspace .workspace-split {
+  background-color: transparent;
+}
+body:not(.is-mobile) .workspace .mod-sidedock {
+  background-color: var(--awb-sidebar);
+}
+body:not(.is-mobile) .mod-sidedock .workspace-leaf,
+body:not(.is-mobile) .mod-sidedock .workspace-tab-header-container {
+  background-color: transparent;
+}
+body:not(.is-mobile) .mod-sidedock .workspace-tab-header-container {
+  box-shadow: inset 0 -1px var(--background-modifier-hover);
+}
+body:not(.is-mobile) .mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-header-container .workspace-tab-header.is-active .workspace-tab-header-inner {
+  box-shadow: inset 0 1px var(--awb-edge), 0 1px 3px rgb(14 28 36 / 12%);
+}
+/* Keep page-level backgrounds from snippets, dashboards and individual notes composable. */
+:where(body:not(.is-mobile) .mod-root .workspace-leaf-content:is([data-type="markdown"], [data-type="empty"])) > .view-content,
+:where(body:not(.is-mobile) .mod-root .workspace-leaf-content[data-type="markdown"] > .view-content > .markdown-reading-view) > .markdown-preview-view {
+  background-image: var(--awb-page-light);
+}
+
+body:not(.is-mobile) .prompt {
+  box-shadow: var(--awb-overlay-shadow);
+}
+
+/* Blur only the bounded command palette and context menu while they are open. */
+@supports (backdrop-filter: blur(1px)) {
+  body:not(.is-mobile) :is(.menu, .prompt) {
+    backdrop-filter: blur(12px);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body:not(.is-mobile) {
+    --awb-contours: none;
+    --awb-sky: none;
+    --awb-light: none;
+    --awb-page-light: none;
+    --awb-overlay: var(--background-primary);
+    --awb-sidebar: var(--background-secondary);
+    --awb-ribbon: var(--background-secondary);
+    --awb-tab: var(--background-primary);
+  }
+  body:not(.is-mobile) :is(.menu, .prompt) {
+    backdrop-filter: none;
+  }
 }
