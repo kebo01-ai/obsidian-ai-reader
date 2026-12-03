@@ -1,10 +1,14 @@
 formulas:
+  updatedDay: 'file.mtime.format("YYYY-MM-DD")'
+  readingLink: 'file.asLink(if(note.title.isType("string") && note.title, note.title, if(file.name.startsWith("notes@"), file.name.slice(6), file.name)))'
   research: 'file.ext == "md" && (file.name.startsWith("notes@") || ["reading-note", "paper", "paper-note", "model-note"].contains(note.type))'
 properties:
+  formula.readingLink:
+    displayName: 研究笔记
   file.name:
     displayName: 笔记
-  file.mtime:
-    displayName: 最近修改
+  formula.updatedDay:
+    displayName: 更新日期
   note.status:
     displayName: 状态
 views:
@@ -12,8 +16,10 @@ views:
     name: 最近更新
     filters: formula.research
     order:
-      - file.name
-      - file.mtime
+      - formula.readingLink
+      - formula.updatedDay
+    columnSize:
+      formula.updatedDay: 110
     sort:
       - property: file.mtime
         direction: DESC

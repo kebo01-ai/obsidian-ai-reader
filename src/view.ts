@@ -409,7 +409,7 @@ export class AIReaderView extends ItemView {
     await this.showSession(item);
   }
 
-  private async showSession(item: Conversation, reload = false) {
+  async showSession(item: Conversation, reload = false) {
     if (this.closed) return;
     ++this.selection;
     if (!reload && !this.historyFailed && item.id === this.session?.id) { await this.restoring; return; }

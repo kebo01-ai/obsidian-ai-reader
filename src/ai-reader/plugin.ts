@@ -1,3 +1,4 @@
+import { ConversationPicker } from "./conversation-picker";
 import { App, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { AIReaderSettings, DEFAULT_SETTINGS, ChatMessage } from "../types";
 import { LLM } from "../llm";
@@ -112,6 +113,15 @@ export default class AIReaderPlugin {
     this.disposed = true;
     this.markdownBlocks?.dispose();
     this.drafts.clear();
+  }
+
+  async openHistory() {
+    const store = this.conversations;
+    await store.ready();
+    new ConversationPicker(this.app, store.recent(), undefined, store.lastId, async item => {
+      try { await (await this.activateView())?.showSession(item); }
+      catch { new Notice("无法打开这段对话"); }
+    }).open();
   }
 
   async activateView(file?: TFile): Promise<AIReaderView | null> {

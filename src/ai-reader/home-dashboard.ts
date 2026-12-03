@@ -1,4 +1,6 @@
-import { App, MarkdownRenderChild, Modal, Notice, Plugin, TFile, setIcon } from "obsidian";
+import { App, MarkdownRenderChild, Modal, Notice, TFile, setIcon } from "obsidian";
+import type MakeMDPlugin from "../main";
+import { renderHomeStudio } from "./home-studio";
 import { Pin, readPins, updatePins } from "./home-pins";
 import { openPrivateHome } from "./home-private";
 import { localEndpoint, probeMcp } from "./home-mcp";
@@ -162,7 +164,7 @@ class HomeControls extends MarkdownRenderChild {
     const endpoint = this.endpoint();
     this.lastStatus.removeAttribute("data-state");
     this.refresh.disabled = true;
-    if (!endpoint) { this.lastStatus.setText("尚未配置本机端点"); return; }
+    if (!endpoint) { this.lastStatus.setText("未配置端点"); return; }
     this.lastStatus.setText("正在检测握手…");
     try {
       const status = await probeMcp(endpoint, controller.signal);
@@ -178,11 +180,27 @@ class HomeControls extends MarkdownRenderChild {
   onunload() { this.controller?.abort(); }
 }
 
-export function registerHomeDashboard(plugin: Plugin) {
+export function registerHomeDashboard(plugin: MakeMDPlugin) {
   plugin.registerMarkdownCodeBlockProcessor("ai-reader-home", (source, el, ctx) => {
     const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
     if (!(file instanceof TFile)) return;
-    if (source.trimStart().startsWith("<!-- ai-reader:pins -->")) {
+    const [mode, ...lines] = source.trim().split(/\r?\n/);
+    if (mode === "studio") {
+      const open = async (file?: TFile) => {
+        try {
+          const reader = plugin.aiReader;
+          if (!reader?.conversations) { new Notice("AI Reader 正在加载，请稍后再试。"); return; }
+          if (!file) { await reader.openHistory(); return; }
+          const workspace = plugin.app.workspace;
+          const existing = workspace.getLeavesOfType(file.extension === "pdf" ? "pdf" : "markdown")
+            .find(leaf => leaf.getViewState().state?.file === file.path);
+          if (existing) await workspace.revealLeaf(existing);
+          else await workspace.getLeaf("tab").openFile(file);
+          await reader.activateView(file);
+        } catch { new Notice("打开 AI Reader 失败，请重试。"); }
+      };
+      renderHomeStudio(el, plugin.app, file, lines.join(" "), selected => void open(selected), () => void open());
+    } else if (source.trimStart().startsWith("<!-- ai-reader:pins -->")) {
       renderShortcuts(el, source, plugin.app, file);
     } else {
       ctx.addChild(new HomeControls(el, plugin.app, file, source.trim() === "desk"));

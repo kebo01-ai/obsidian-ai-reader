@@ -18,6 +18,7 @@ module.exports = {
     if (globalThis.fixtureMarkdownRender) await globalThis.fixtureMarkdownRender(path, owner, el, text);
   } },
   setIcon: (el, icon) => { el.textContent = ""; el.setAttribute("data-icon", icon); },
+  FuzzySuggestModal: class {},
   SuggestModal: class {
     constructor(app) {
       this.app = app; this.limit = 100;
