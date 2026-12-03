@@ -1,32 +1,57 @@
 # AI 工作台的架构与性能
 
-Obsidian 加载一个桌面插件 `ai-reader`。它有三个主要功能模块，共用宿主生命周期。配套主题「AI 工作台」是可独立选择的 CSS 主题。首页可以在 Spaces 建完索引之前使用，对话也能从自己的目录恢复。
+**Make.md 已经合入工作台源码，并构成插件宿主。** Obsidian 按 manifest 中的 ID `ai-reader` 加载 `main.js`，其默认导出是从 Make.md 演化来的 `MakeMDPlugin`。这个类直接创建工作区引擎、注册首页，再通过 `new AIReaderPlugin(this)` 挂载文档对话与编辑命令。Editing Toolbar 单独作为子组件托管。主题「AI 工作台」由 Obsidian 的外观系统加载。[插件清单](../manifest.json) · [宿主入口](../src/main.ts) · [构建入口](../esbuild.config.mjs) · [独立主题](../themes/AI%20工作台)
 
 ```mermaid
 flowchart TD
-    O[Obsidian] --> H[插件入口与生命周期]
-    O --> T[工作台主题]
-    H --> W[Spaces 与数据库]
-    H --> D[首页与编辑工具]
-    H --> R[文档对话]
-    W --> S[Superstate 与索引 Worker]
-    W --> DB[文件适配器与 MDB / SQLite]
-    D --> P[可见图表共享的活动索引]
-    D --> B[原生 Bases 与文件视图]
-    R --> C[会话目录与独立 JSON]
-    R --> L[文档分块、模型与工具]
+    O[Obsidian] --> H["ai-reader 宿主 · MakeMDPlugin"]
+    O --> T["AI 工作台主题"]
+    H --> W["内置 Make.md：SpaceManager 与 Superstate"]
+    W --> S["Spaces、导航、Flow、上下文视图"]
+    W --> DB["MDB 数据库、文件适配器、索引 Worker"]
+    H --> R["AI Reader：对话、引用、批注"]
+    H --> E["Editing Toolbar：托管子组件"]
+    H --> D["Homepage 返回入口、工作台首页"]
+    R --> U["已迁入的编辑命令：表情、链接卡片、表格等"]
+    R --> C["会话目录与独立 JSON"]
+    D --> P["知识脉冲"]
     C -->|目录变化| P
+    D -->|嵌入书架| B["Obsidian 原生 Bases"]
 ```
 
-| 模块 | 谁拥有数据，什么时候做工作 |
-| --- | --- |
-| 宿主 | 注册 Obsidian 视图、命令、编辑器扩展和设置。布局就绪后启动 Spaces 初始化及托管编辑工具栏。Spaces 通过自己的就绪事件通知消费者。[入口](../src/main.ts) |
-| Spaces | 文件适配器接入 Vault、Markdown 和 MDB。Superstate 维护路径、空间成员及上下文缓存。批量初始化在 Worker 内构建反向索引，按空间依赖顺序计算，单文件更新走增量路径。MDB 首次使用时解压、初始化 SQLite，后续调用复用同一个初始化结果。[索引实现](../src/makemd/core/superstate/workers/indexer/impl.ts) · [成员匹配](../src/makemd/core/superstate/spaceMembership.ts) · [数据库入口](../src/makemd/adapters/mdb/db/sqljs.js) |
-| 首页与编辑工具 | 首页是 Markdown。渲染组件负责书本插画、置顶网址和本机 MCP 探测，数据库书架使用原生 Base。多个可见热图共用一个活动索引，各自保留选中的日期和时间范围。关闭最后一个实例时释放监听、计时器和索引。[首页](../src/ai-reader/home-dashboard.ts) · [活动索引](../src/ai-reader/home-pulse-source.ts) · [首页模板](../templates/research-home.md) |
-| AI 对话 | 每个会话完整保存在 `<configDir>/plugins/ai-reader/conversations/<id>.json`。设备本地的 `ai-reader:conversations-v1` 保存标题等目录信息及上次打开的 ID。恢复长会话时先挂载最近 24 条消息，可向前翻页。引用需要时才取文档分块，PDF 写批注时才加载写入库。[会话存储](../src/ai-reader/conversations.ts) · [对话视图](../src/view.ts) · [渲染](../src/render.ts) |
-| 主题 | Obsidian 加载主题 CSS，负责明暗配色、材质和原生界面。插件自己的样式随插件分发，书本原画在插件源码中单独维护。[主题](../themes/AI%20工作台) · [书本原画](../src/ai-reader/art/reading-atlas.svg) |
+## Make.md 在哪里运行，数据归谁管
 
-### 用户操作的成本
+本地合并提交为 `725eb7e`。Make.md 源码在 `src/makemd/`，仓库内的版本标记为 `1.3.5`，保留了 MIT 许可证。对照 `bo-ke/makemd` 的 `cb9ca90` 快照，首次合并时两个源码目录有 618 个同路径文件，其中 579 个内容逐字节一致。后续对索引、缓存和生命周期的修复直接落在这份源码上，发布时与宿主一起打包。[本地源码](../src/makemd) · [版本标记](../src/makemd/version.ts) · [上游快照清单](https://github.com/bo-ke/makemd/blob/cb9ca900d419ac9294d90adfed4140ad0a9675f2/manifest.json) · [许可证](../THIRD_PARTY_LICENSES/MAKE-MD-MIT.txt)
+
+1. **启动。** 宿主读取工作区设置，创建 `SpaceManager`、`Superstate` 和 Vault、Markdown、MDB 适配器，注册 Spaces、文件树、上下文、MDB/HTML/MKit 等视图。部分视图受设置控制。布局就绪后恢复缓存和索引，在后台初始化空间、路径与上下文。卸载时由同一宿主释放引擎和缓存。[插件生命周期](../src/main.ts) · [Superstate](../src/makemd/core/superstate/superstate.ts)
+2. **打开空间。** Spaces 和 Flow 视图使用 Make.md 的空间与上下文数据。文件系统适配器定位空间定义和表，索引 Worker 计算路径归属和成员关系，更新结果交给视图。首页的「数据库书架」走另一条路径，由 Obsidian 自己渲染嵌入的 `.base`。两处表格的格式、数据接口和耗时各自独立。[空间适配器](../src/makemd/core/spaceManager/filesystemAdapter/filesystemAdapter.ts) · [索引 Worker](../src/makemd/core/superstate/workers/indexer/impl.ts) · [首页模板](../templates/research-home.md)
+
+| 数据 | 存放位置与用途 |
+| --- | --- |
+| 工作区偏好 | `<configDir>/plugins/ai-reader/data.json` 的顶层。首次启动且缺少工作区设置时从旧 `plugins/make-md/data.json` 导入已知键。编辑小工具偏好单列为 `editorTools`。[设置读写](../src/main.ts) |
+| 空间定义、数据和布局 | 空间数据子目录中的 `def.json` 描述空间。启用隐藏存储时，`context.mdb`、`views.mdb` 和 `commands.mdb` 也位于该子目录，分别承载上下文表、视图与命令。目录名可配置，当前库用 `.space`。[路径生成](../src/makemd/core/spaceManager/filesystemAdapter/spaceInfo.ts) · [MDB 路径选项](../src/makemd/core/utils/spaces/space.ts) |
+| 可重建索引 | Vault 内的 `.makemd/superstate.mdc` 和 `.makemd/fileCache.mdc` 用于恢复工作区状态和文件元数据。[文件缓存](../src/makemd/adapters/obsidian/filesystem/filesystem.ts) · [缓存持久化](../src/makemd/adapters/mdb/localCache/localCache.ts) |
+| AI 对话 | `<configDir>/plugins/ai-reader/conversations/<id>.json` 保存每段完整历史，设备本地的 `ai-reader:conversations-v1` 缓存目录和上次会话 ID。首页热图订阅目录变化。[会话存储](../src/ai-reader/conversations.ts) · [活动索引](../src/ai-reader/home-pulse-source.ts) |
+
+在当前 Vault 的 2026-12-03 配置快照中，独立的 `make-md` 已卸载，`ai-reader` 和 Notebook Navigator 都已启用。工作台内的 `spacesEnabled`、`contextEnabled` 为真，`navigatorEnabled` 为假，所以空间与属性正常运行，日常文件导航仍由 Notebook Navigator 提供。两者可以跟随 Obsidian 的同一个文件，使用各自的索引与界面。下文启动表里的「Spaces 初始化完成」指的就是内置 Make.md 工作区完成初始化。
+
+## 其他插件怎样融入工作台
+
+| 来源 | 工作台接管的能力 | 实现和兼容边界 |
+| --- | --- | --- |
+| 原 AI Reader | 文档对话、逐段引用、Markdown/PDF 批注及会话历史 | 作为宿主内的功能模块运行，旧配置和聊天缓存有兼容读取入口。[模块入口](../src/ai-reader/plugin.ts) · [会话存储](../src/ai-reader/conversations.ts) |
+| Editing Toolbar | 可配置编辑工具栏、菜单和快捷键 | 仓库托管 4.1.14 源码，按布局就绪事件加载，保留 `editing-toolbar:` 命令 ID。配置写到 `ai-reader/editing-toolbar.json`，首次可读取旧配置。检测到独立版启用时跳过托管。[托管入口](../src/ai-reader/editing-toolbar.ts) · [源码与许可证](../vendor/editing-toolbar) |
+| Homepage | 回到指定首页、复用已打开的标签、支持 Space 首页 | 本地实现依次解析工作台覆盖项、Obsidian 启动文件、`Home.md`。书本 SVG、热图、置顶链接、MCP 状态是工作台新增的面板。[返回入口](../src/ai-reader/homepage.ts) · [首页面板](../src/ai-reader/home-dashboard.ts) · [书本原画](../src/ai-reader/art/reading-atlas.svg) |
+| Advanced Tables | 整理 Markdown 表格、按列排序、移动行列 | 首次执行命令才加载 `@tgrosinger/md-advanced-tables` 引擎。编辑的是笔记里的 Markdown 表格。[编辑命令](../src/ai-reader/markdown-tables.ts) · [许可证](../THIRD_PARTY_LICENSES/md-advanced-tables.txt) |
+| Emoji Toolbar、Auto Card Link | 插入 Unicode 表情、显示和创建 `cardlink` 卡片 | 两个本地实现首次导入表情显示、卡片菜单及粘贴偏好。若独立 Auto Card Link 已启用，工作台让它注册代码块处理器。[表情](../src/ai-reader/emoji-picker.ts) · [链接卡片](../src/ai-reader/card-links.ts) · [偏好迁移](../src/ai-reader/editor-preferences.ts) |
+| Table of Contents、Highlightr | 按当前章节或下一层标题插入目录，给选区添加、换色或移除高亮 | 工作台命令直接编辑 Markdown 标题链接与高亮标记，换色和移除命令也识别原有的 `hltr-*` 标记。[编辑实现](../src/ai-reader/editor-tools.ts) |
+| Callout Manager、Image Context Menus | 插入和转换提示块，配置颜色和图标，复制图片来源、嵌入或打开原图 | 分别接入 Obsidian 的 Markdown 提示块和图片上下文菜单。[提示块](../src/ai-reader/callouts.ts) · [样式](../src/ai-reader/callout-styles.ts) · [图片菜单](../src/ai-reader/image-menu.ts) |
+| Tasks、Hover Editor | 查找全库未完成待办并跳到原行，在独立窗口编辑当前文档引用的笔记 | 复用 Obsidian 元数据和原生编辑窗口。迁入范围是这两个工作流，Tasks 查询语言和悬停编辑器的完整交互仍属原插件。[导航命令](../src/ai-reader/reading-navigation.ts) |
+| Image Converter | 为本地 PNG/JPEG 生成较小的 WebP 副本 | 工作台图片菜单按需触发转换并保存副本。[转换实现](../src/ai-reader/image-conversion.ts) |
+
+**独立联动。** Notebook Navigator 保持独立导航。图板选择器识别 Canvas 和 Excalidraw 文件，通过 Obsidian 打开到对应视图。PDF++ 可以读取工作台写入 PDF 的标准批注。Style Settings 等外部插件仍自行管理配置。模板中的数据库书架使用原生 Bases，分栏由工作台 CSS 实现。历史清理中的 Templater、Calendar、Metadata Menu、Projects、AnyBlock、Slides Extended、Terminal、VSCode Editor 和 Multi-Column Markdown 均未作为运行模块接入。[工作台文件选择器](../src/ai-reader/workbench-tools.ts) · [PDF 写入](../src/pdf-annotate.ts) · [首页布局](../src/ai-reader/home-library.css)
+
+## 用户操作的成本
 
 - **打开首页**　热图进入视口后，从 Obsidian 内存中的文件元数据取更新时间。首批排到下一个任务，最多处理 600 个文件，每 32 个检查一次 5 ms 时间预算，剩余批次交给空闲回调。首页与另一篇笔记同时展示热图，只枚举一次 Markdown 文件。热图表示各文件和会话最近一次更新的日期。
 - **打开空间**　批量计算成员时，路径只访问可能命中的父目录、显式链接和查询根，再计算相关动态条件。普通上下文任务减少发送给 Worker 的数据，公式任务保留计算所需上下文。Explorer 属性面板只查询列定义。笔记页头和完整表视图要显示行值，仍会计算 `Created` 等公式。[属性面板](../src/makemd/core/react/components/Explorer/PropertiesView.tsx)
@@ -35,7 +60,7 @@ flowchart TD
 
 后续合入工具时，命令和视图入口可以在插件加载时注册，依赖的数据和运行时留给实际使用它的功能加载。比如，首页上的绘图入口可以直接打开 Vault 文件，一个只显示字段名的面板只需要表结构，另一个活动图表则可以订阅已有索引。纯视觉变化放在主题层即可。
 
-### 性能验证
+## 性能验证
 
 对照版本是 `checkpoint/reading-atlas`（`d387d4f`）。桌面验证在 Apple M3、macOS 26.6.2 上运行隔离的 Obsidian 1.15.1，使用固定的 397 篇 Markdown、170 个会话和 20 个 Space。两版交替启动，每次新建应用进程，恢复相同的测试库快照，操作系统文件缓存已预热。下表取每版七次的中位数。
 
@@ -65,7 +90,7 @@ flowchart TD
 
 运行 `npm test` 后，可用 `node --expose-gc test/bench-workspace.cjs` 和 `node test/bench-reader.js --catalog` 复测专项基准。真实库的 iCloud 文件下载、其他插件以及首次模型响应时间未计入。桌面样本关闭了 Spaces 正文预览，开启预览后文件缓存初始化可能还要读取笔记正文。
 
-### 维护边界
+## 维护边界
 
 - 已打开的完整对话仍由内存中的 `chatStore` 持有。分页降低了 DOM 和渲染成本，长时间连续切换许多大对话的内存峰值需要另外测量。
 - 完整表视图还有一处重复计算。本地适配器返回的行已计算过，通用 React Provider 会再次处理这些行。Web 适配器返回原始行，MKit 又有自己的求值上下文。要消除重复，需先在适配器接口上区分原始行和计算行。[表视图数据入口](../src/makemd/core/react/context/SpaceManagerContext.tsx)

@@ -4,7 +4,7 @@ AI 工作台 combines a workspace plugin (stable ID `ai-reader`) with an indepen
 
 Build with `npm run build`. Install both packages with `npm run deploy -- --with-theme --vault "/path/to/vault"`, or use `--theme-only` to install the theme independently. Select **AI 工作台** in Appearance → Themes. A regular plugin deploy leaves the theme selection to the vault.
 
-[架构与性能报告](docs/architecture.md) covers module boundaries, storage, startup costs, and measured desktop performance.
+[架构与性能报告](docs/architecture.md) maps the Make.md-derived host, the integrated plugins and their storage, and the measured desktop startup costs.
 
 ## Unified workspace features
 
