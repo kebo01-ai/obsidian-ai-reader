@@ -1,8 +1,9 @@
-import { App, Events, Keymap, MarkdownRenderChild, Notice, setIcon, TAbstractFile, TFile, TFolder } from "obsidian";
+import { App, Keymap, MarkdownRenderChild, Notice, setIcon } from "obsidian";
 import type AIReaderPlugin from "./plugin";
-import { cachedConversationMetadata, Conversation, CONVERSATION_CATALOG_CHANGED } from "./conversations";
+import { Conversation } from "./conversations";
 import { dayDate, dayNumber, PulseIndex, PulseRange } from "./home-pulse-data";
 
+import { HomePulseSource } from "./home-pulse-source";
 import { WeeklyPulse } from "./home-pulse-weeks";
 
 type Calendar = ReturnType<PulseIndex["calendar"]>;
@@ -15,14 +16,14 @@ const chatTitle = (chat: Conversation) => chat.title === "新对话" && chat.pat
 const pageSize = 5;
 
 export class HomeActivity extends MarkdownRenderChild {
-  private index = new PulseIndex();
+  private get index() { return this.source.index; }
+  private get hasCatalog() { return this.source.hasCatalog; }
   private range: PulseRange = 365;
   private selected?: number;
   private page = 0;
   private tabDay?: number;
   private start?: number;
   private ready = false;
-  private hasCatalog = false;
   private closed = false;
   private win: Window & typeof globalThis;
   private visible = true;
@@ -43,7 +44,7 @@ export class HomeActivity extends MarkdownRenderChild {
   private resume: HTMLButtonElement;
   private subtitle: HTMLElement;
 
-  constructor(el: HTMLElement, private app: App, private pluginId: string,
+  constructor(el: HTMLElement, private app: App, private source: HomePulseSource,
     private getReader: () => AIReaderPlugin | undefined) { super(el); }
 
   onload() {
@@ -130,52 +131,26 @@ export class HomeActivity extends MarkdownRenderChild {
       try {
         await reader.openHistory();
         if (!this.closed && !this.hasCatalog) {
-          this.index.setConversations(reader.conversations.items.values());
-          this.hasCatalog = true;
-          this.queueDraw();
+          this.source.setConversations(reader.conversations.items.values());
         }
       }
       catch { new Notice("读取对话记录失败"); }
       finally { history.disabled = false; }
     };
 
-    let idle: number, wake: number;
     this.register(() => {
       this.closed = true;
       this.win.clearTimeout(this.refresh);
-      this.win.clearTimeout(wake);
-      if (this.win.cancelIdleCallback) this.win.cancelIdleCallback(idle);
-      else this.win.clearTimeout(idle);
     });
-    const defer = (fn: () => void) => {
-      idle = this.win.requestIdleCallback ? this.win.requestIdleCallback(fn, {timeout: 600}) : this.win.setTimeout(fn, 16);
-    };
-    // Let Obsidian restore the workspace first. Read only in-memory TFile metadata,
-    // yielding between chunks so large vaults cannot monopolize a renderer frame.
     this.app.workspace.onLayoutReady(() => {
       if (this.closed) return;
-      const begin = () => defer(() => {
-        this.listen();
-        const files = this.app.vault.getMarkdownFiles();
-        let cursor = 0;
-        const batch = () => {
-          const end = Math.min(files.length, cursor + 600);
-          for (; cursor < end; cursor++) {
-            const file = files[cursor];
-            if (this.app.vault.getAbstractFileByPath(file.path) === file) this.index.updateNote(file);
-          }
-          if (cursor < files.length) { defer(batch); return; }
-          if (!this.hasCatalog) {
-            const cache = cachedConversationMetadata(this.app, this.pluginId);
-            if (cache) { this.index.setConversations(cache); this.hasCatalog = true; }
-          }
-          this.ready = true;
-          card.setAttribute("aria-busy", "false");
-          if (this.visible) this.draw();
-          else this.dirty = true;
-        };
-        batch();
-      });
+      const begin = () => this.register(this.source.subscribe(() => {
+        if (this.ready) { this.queueDraw(); return; }
+        this.ready = true;
+        card.setAttribute("aria-busy", "false");
+        if (this.visible) this.draw();
+        else this.dirty = true;
+      }));
       if (!this.win.IntersectionObserver) { begin(); return; }
       let started = false;
       const observer = new this.win.IntersectionObserver(entries => {
@@ -189,12 +164,6 @@ export class HomeActivity extends MarkdownRenderChild {
       this.register(() => observer.disconnect());
     });
 
-    const midnight = () => {
-      const next = new Date();
-      next.setHours(24, 0, 0, 0);
-      wake = this.win.setTimeout(() => { this.queueDraw(); midnight(); }, next.getTime() - Date.now());
-    };
-    midnight();
   }
 
   private queueDraw() {
@@ -414,28 +383,5 @@ export class HomeActivity extends MarkdownRenderChild {
     const reader = this.getReader();
     if (reader?.conversations) return reader;
     new Notice("AI 对话正在加载，请稍后再试。");
-  }
-
-  private listen() {
-    const update = (file: TAbstractFile, removed = false) => {
-      if (file instanceof TFile) {
-        if (this.index.updateNote(file, removed)) this.queueDraw();
-      } else if (removed && file instanceof TFolder) {
-        for (const child of file.children) update(child, true);
-      }
-    };
-    const {vault, workspace} = this.app;
-    this.registerEvent(vault.on("modify", f => update(f)));
-    this.registerEvent(vault.on("create", f => update(f)));
-    this.registerEvent(vault.on("delete", f => update(f, true)));
-    this.registerEvent(vault.on("rename", f => {
-      update(f);
-      if (this.selected !== undefined) this.queueDraw();
-    }));
-    this.registerEvent((workspace as Events).on(CONVERSATION_CATALOG_CHANGED, (items: Map<string, Conversation>) => {
-      this.index.setConversations(items.values());
-      this.hasCatalog = true;
-      this.queueDraw();
-    }));
   }
 }

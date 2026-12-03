@@ -35,6 +35,83 @@ module.exports = async function workspaceTests(m, ok, eq) {
   cleanups.forEach(remove => remove());
   ok(workspace.getLeaf === unrelated.getLeaf && workspace.getLeavesOfType === unrelated.getLeavesOfType, "unload removes both workspace patches");
 
+  const settings = {hiddenExtensions: [], hiddenFiles: [], spacesFolder: "Spaces", spaceSubFolder: ".space"};
+  const space = (path, definition = {}, dependencies = []) => ({
+    path, name: path, contexts: [], dependencies, space: {path, notePath: path + "/Index.md"}, metadata: definition,
+  });
+  const states = new Map([
+    ["Deep", space("Deep", {joins: [{path: "Shelf", recursive: true, groups: []}]}, ["Cycle"])],
+    ["Unrelated", space("Unrelated")],
+    ["Cycle", space("Cycle", {links: ["Shelf/Sub/A.md"]}, ["Deep"])],
+    ["Shelf/Sub", space("Shelf/Sub")],
+    ["Direct", space("Direct", {joins: [{path: "Shelf", recursive: false, groups: []}]})],
+    ["Anywhere", space("Anywhere", {joins: [{path: "/", recursive: true, groups: []}]})],
+  ]);
+  const fixtures = ["Shelf/Sub/A.md", "Shelf/A.md", "ShelfExtra/A.md", "Shelf/Sub/Index.md"];
+  const filesByPath = new Map(fixtures.map(path => [path, {parent: path.slice(0,path.lastIndexOf("/")), type:"file", subtype:"md", label:{name:path}}]));
+  const all = m.parseAllMetadata(filesByPath, settings, states, new Map());
+  for (const [path, metadata] of filesByPath) {
+    const single = m.parseMetadata(path, settings, states, metadata, metadata.label.name, "file", "md", metadata.parent);
+    eq(all[path], single, "batch membership equals a single-file reload for " + path);
+  }
+  eq(all[fixtures[0]].cache.spaces, ["Cycle","Deep","Shelf/Sub","Anywhere"], "overlapping membership keeps dependency order through cycles");
+  eq(all[fixtures[1]].cache.spaces, ["Deep","Direct","Anywhere"], "direct-child joins exclude grandchildren");
+  eq(all[fixtures[2]].cache.spaces, ["Anywhere"], "similar folder prefixes do not match a join root");
+
+  const source = fixtures[1];
+  filesByPath.get(source).property = {status:"ready"};
+  states.set("Follow", space("Follow", {joins:[{path:"/", recursive:true, type:"all",
+    groups:[{type:"all", filters:[{type:"context", field:"Source.status", fn:"is", value:"ready"}]}]}]}, ["Source"]));
+  states.set("Source", space("Source", {links:[source]}));
+  const dependent = m.parseAllMetadata(filesByPath, settings, states, new Map());
+  eq(dependent[source].cache.spaces.slice(-2), ["Source", "Follow"], "a calculated join sees matching membership from its later-inserted dependency");
+  ok(!dependent[fixtures[0]].cache.spaces.includes("Follow"), "a non-member fails the same calculated join");
+
+  filesByPath.set("Shelf/Sub", {parent:"Shelf", type:"space", subtype:"folder", file:{path:"Shelf/Sub"}});
+  const folderNote = {...filesByPath.get(fixtures[3]), file:{path:fixtures[3]}};
+  filesByPath.delete(fixtures[3]); // process the folder before its note
+  filesByPath.set(fixtures[3], folderNote);
+  const folders = m.parseAllMetadata(filesByPath, {...settings,enableFolderNote:true}, states, new Map());
+  eq([folders["Shelf/Sub"].cache.metadata.file.path, folders[fixtures[3]].cache.metadata.file.path], ["Shelf/Sub", fixtures[3]],
+    "hydrating a folder does not replace its note's file metadata");
+  ok(folders[fixtures[3]].cache.hidden, "folder note visibility survives indexing");
+
+  const contextPayload = {
+    space: {path:"Shelf"}, paths:["Shelf/A","Shelf/B","Shelf/C"], dbExists:true,
+    mdb:{files:{schema:{id:"files"},cols:[{name:"Ref",type:"link"},{name:"Group",type:"context"}],
+      rows:[{File:"./B",Ref:'["[[Link|alias]]","[[Link2]]"]', Group:"group"},
+            {File:"gone",Ref:"removed"},{File:"Shelf/A",Ref:"Link",Group:"group"}]}},
+  };
+  const batch = {map:new Map([["Shelf",contextPayload]]), pathsIndex:new Map([["Shelf",{path:"Shelf", type:"space"}]]),
+    spacesMap:links, contextsIndex:new Map(), settings};
+  let formulaCreates = 0;
+  const context = m.parseAllContexts(batch, () => { formulaCreates++; }).get("Shelf").cache;
+  eq(context.paths, ["Shelf/B","Shelf/A","Shelf/C"], "relative database ranks resolve once and new members appear once");
+  eq(context.contextTable.rows.map(r => r.File), ["./B","Shelf/A","Shelf/C"], "ranked context rows keep their authored file references");
+  eq(context.spaceMap.Group.group, ["./B","Shelf/A"], "context groups retain database row order");
+  eq(context.outlinks, ["group","Link","Link2"], "unique context and link references retain encounter order");
+  eq(formulaCreates, 0, "initial context indexing never creates the formula engine");
+  contextPayload.options = {calculate:true};
+  m.parseAllContexts(batch, () => { formulaCreates++; });
+  eq(formulaCreates, 0, "relation-only rows can be calculated without a formula context");
+  const table = contextPayload.mdb.files;
+  table.cols.push({name:"Tags", type:"text"}, {name:"Blank", type:"fileprop"}, {name:"Flexible", type:"flex"},
+    {name:"Total", type:"aggregate", value:JSON.stringify({schema:"numbers", field:"Points", fn:"sum"})});
+  batch.contextsIndex.set("Shelf", {mdb:{numbers:{cols:[{name:"Points", type:"number"}], rows:[{Points:"4"},{Points:"5"}]}}});
+  table.rows[0].Flexible = JSON.stringify({type:"fileprop", config:{value:""}, value:"old"});
+  const noFormula = m.parseAllContexts(batch, () => { formulaCreates++; }).get("Shelf").cache;
+  eq([formulaCreates, noFormula.contextTable.rows[0].Blank, JSON.parse(noFormula.contextTable.rows[0].Flexible).value, noFormula.contextTable.rows[0].Total],
+    [0, "", "", "9"], "ordinary aggregation and empty regular/flex formulas do not need a formula context");
+  contextPayload.mdb.files.rows[0].Flexible = JSON.stringify({type:"fileprop", config:{value:"4 + 3"}});
+  const formula = (name, value) => ({name, type:"fileprop", value:JSON.stringify({value, type:"number"})});
+  table.cols.push(formula("Dependent", "number(prop('Computed')) + 1"), formula("Computed", "1 + 2"));
+  const engine = m.createFormulaContext();
+  const calculated = m.parseAllContexts(batch, () => { formulaCreates++; return engine; }).get("Shelf").cache;
+  eq(calculated.contextTable.rows.map(row => row.Computed), ["3","3","3"], "regular formulas evaluate for every row");
+  eq(calculated.contextTable.rows.map(row => row.Dependent), ["4","4","4"], "property references still evaluate in dependency order");
+  eq([formulaCreates, JSON.parse(calculated.contextTable.rows[0].Flexible).value], [7, "7"],
+    "the provider is accessed only for six real regular formulas and one flex formula");
+
   let builds = 0;
   const paths = new Map(["Alpha", "Beta", "Gamma"].map(name => [name, {path: name, name, hidden: false}]));
   const search = new m.PathSearch(async () => {
@@ -98,6 +175,20 @@ module.exports = async function workspaceTests(m, ok, eq) {
     releaseLate(new Map());
     await tick();
     ok(workers.every(worker => worker.terminated) && workers[1].messages.length === 1, "late I/O cannot post to a terminated worker");
+    const oneSpace = new Map([["Shelf", space("Shelf")]]);
+    const payloads = new m.Indexer(1, {...state, spacesIndex:oneSpace, allSpaces:() => [...oneSpace.values()],
+      contextsIndex:new Map(), spaceManager:{contextInitiated:async () => true, readAllTables:async () => ({})}});
+    for (const job of [{type:"contexts", path:""}, {type:"context", path:"Shelf"}, {type:"context", path:"Shelf", payload:{calculate:true}}]) {
+      const request = payloads.reload(job);
+      await tick();
+      const worker = workers.at(-1), payload = worker.messages.at(-1).payload;
+      const calculated = !!job.payload?.calculate;
+      eq(["spacesMap" in payload, "contextsIndex" in payload], [calculated, calculated], "clone only the indexes needed for " + JSON.stringify(job));
+      if (payload.map) eq(Object.keys(payload.map.get("Shelf")).sort(), ["dbExists","mdb","paths","space"], "batch table inputs do not repeat shared indexes");
+      worker.reply(true);
+      await request;
+    }
+    payloads.dispose();
   } finally {
     if (originalWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = originalWorker;
@@ -161,6 +252,28 @@ module.exports = async function workspaceTests(m, ok, eq) {
     plugin: {app: {vault: {getName: () => "fixture"}}, superstate: {ui: {error: error => { throw error; }}}},
   };
   const cachePath = ".makemd/fileCache.mdc";
+  const tableDb = new sql.Database();
+  tableDb.run("CREATE TABLE m_schema (id TEXT); INSERT INTO m_schema VALUES ('files'), ('empty');" +
+    "CREATE TABLE m_fields (name TEXT, type TEXT, schemaId TEXT);" +
+    "INSERT INTO m_fields VALUES ('Created','fileprop','files'), ('','text','files'), ('Other','text','elsewhere');" +
+    "CREATE TABLE files (Created TEXT); INSERT INTO files VALUES ('cached value');");
+  files.set("context.mdb", tableDb.export());
+  tableDb.close();
+  const queries = [];
+  let openCount = 0;
+  const countingAdapter = {...adapter, sqlJS: async () => ({Database: class extends sql.Database {
+    constructor(bytes) { super(bytes); openCount++; }
+    exec(statement) { queries.push(statement); return super.exec(statement); }
+    close() { openCount--; super.close(); }
+  }})};
+  const full = await m.getMDBTable(adapter, "context.mdb", "files");
+  const schemaOnly = await m.getMDBTable(countingAdapter, "context.mdb", "files", false);
+  eq(schemaOnly.cols, full.cols, "column reads retain the same schema filters, field order and blank-name exclusion as table reads");
+  eq([schemaOnly.rows, full.rows], [[], [{Created:"cached value"}]], "schema-only reads leave actual table data intact");
+  eq((await m.getMDBTable(countingAdapter, "context.mdb", "empty", false)).cols, [],
+    "an authored empty schema is distinct from a missing one");
+  eq(await m.getMDBTable(countingAdapter, "context.mdb", "missing", false), null, "a missing schema supports the default column fallback");
+  ok(queries.every(query => !query.includes('FROM "files"')) && openCount === 0, "column reads avoid row SELECTs and close every database");
   const cache = new m.LocalStorageCache(cachePath, adapter, ["file"]);
   await cache.initialize();
   await cache.store("A's note", "custom label", "file");

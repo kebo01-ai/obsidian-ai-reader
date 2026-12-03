@@ -4,11 +4,11 @@ import { Conversation } from "./ai-reader/conversations";
 import { ConversationPicker } from "./ai-reader/conversation-picker";
 import { StreamPreview } from "./ai-reader/stream-preview";
 import { watchComposerLayout } from "./ai-reader/composer-layout";
-import { AppliedAnnotation, Block, ChatMessage, Section } from "./types";
-import { buildSections, figKind, locLabel, hasLoc } from "./source";
+import { AppliedAnnotation, Block, ChatMessage } from "./types";
+import { buildSections, figKind, locLabel, hasLoc, indexBlocks } from "./source";
 import { buildContextBounded, buildRetrievedContext } from "./retrieval";
 import { renderAssistant, RenderCtx } from "./render";
-import { agentTools, toolSchemas, execTool, ToolCtx, ToolBlockSpec } from "./agent";
+import { toolSchemas, execTool, ToolCtx, ToolBlockSpec } from "./agent";
 import { ApplyItem, CATEGORY_LABELS, colorForCategory } from "./annotate";
 import type { PdfSource } from "./pdf-annotate";
 import { isPdfView, extractPdfBlocks, extractStoredPdf, pdfGoToPage } from "./pdf";
@@ -16,6 +16,7 @@ import { saveConversationToNote } from "./notes";
 import { webSearch, webFetch } from "./websearch";
 
 export const VIEW_TYPE = "ai-reader-view";
+const HISTORY_PAGE_SIZE = 24;
 
 interface SourceDoc { kind: "md" | "pdf"; file: TFile; path: string; blocks: Block[] | null; pdfDigest?: string; }
 
@@ -469,7 +470,7 @@ export class AIReaderView extends ItemView {
   }
 
   private async restoreChat(item: Conversation) {
-    const source = this.source;
+    const epoch = this.sourceEpoch;
     const id = item.id;
     let hist = this.plugin.chatStore.get(id);
     if (!hist) {
@@ -477,11 +478,7 @@ export class AIReaderView extends ItemView {
       hist = this.plugin.chatStore.get(id) ?? saved;
       this.plugin.chatStore.set(id, hist);
     }
-    if (this.session !== item || this.closed) return;
-    if (source && hist.some((message) => message.role === "assistant" && /\[\[?(?:B\d|hl:|note:|fig:)/.test(String(message.content)))) {
-      try { await this.ensureBlocks(source); } catch { /* The viewer may still be loading. */ }
-    }
-    if (this.source === source) await this.renderHistory(hist);
+    if (this.sourceEpoch === epoch && !this.closed) await this.renderHistory(hist);
   }
 
   private async ensureBlocks(source = this.source): Promise<Block[]> {
@@ -527,39 +524,73 @@ export class AIReaderView extends ItemView {
   }
 
   // ------------------------------------------------------------- chat render
-  private async renderHistory(hist: ChatMessage[]) {
-    if (!hist.length) { this.emptyChat(); return; }
+  // Keep the full transcript for generation and export. Only mount a window of
+  // Markdown components until the reader explicitly asks for earlier messages.
+  private async renderHistory(hist: ChatMessage[], end = hist.length, earlier?: HTMLButtonElement) {
+    if (!end) { this.emptyChat(); return; }
     const source = this.source;
+    const epoch = this.sourceEpoch;
+    const start = Math.max(0, end - HISTORY_PAGE_SIZE);
+    const page = hist.slice(start, end);
+    if (source && !source.blocks && page.some(m => m.role === "assistant" && /\[\[?(?:B\d|hl:|note:|fig:)/.test(String(m.content)))) {
+      try { await this.ensureBlocks(source); } catch { /* The viewer may still be loading. */ }
+    }
+    if (this.closed || this.sourceEpoch !== epoch) return;
     const turns = this.msgsEl.ownerDocument.createElement("div");
     const renders: {bubble: HTMLElement; content: string}[] = [];
-    let lastUser = "";
-    for (const [index, message] of hist.entries()) {
+    for (const [offset, message] of page.entries()) {
       const content = String(message.content);
-      if (message.role === "user") {
-        this.appendUser(content, turns);
-        lastUser = content;
-      } else if (message.role === "assistant") {
+      if (message.role === "user") this.appendUser(content, turns);
+      else if (message.role === "assistant") {
         const {msg, bubble} = this.appendAssistant(turns);
         renders.push({bubble, content});
-        this.addActions(msg, content, index === hist.length - 1 ? lastUser : null, source);
+        let question: string | null = null;
+        if (start + offset === hist.length - 1) {
+          question = "";
+          for (let i = hist.length - 2; i >= 0; i--) {
+            if (hist[i].role === "user") { question = String(hist[i].content); break; }
+          }
+        }
+        this.addActions(msg, content, question, source);
       }
     }
-    this.msgsEl.replaceChildren(...Array.from(turns.children));
-    this.scrollLatest();
+    const nodes = Array.from(turns.children);
+    if (earlier) earlier.after(...nodes);
+    else this.msgsEl.replaceChildren(...nodes);
+    if (start) {
+      const more = earlier ?? this.msgsEl.createEl("button", {cls: "air-history-earlier", attr: {type: "button"}});
+      if (!earlier) this.msgsEl.prepend(more);
+      more.textContent = "显示更早的 " + Math.min(start, HISTORY_PAGE_SIZE) + " 条消息";
+      more.onclick = async () => {
+        if (more.disabled || this.closed || this.sourceEpoch !== epoch) return;
+        more.disabled = true;
+        this.followLatest = false;
+        this.jumpEl.hidden = false;
+        try { await this.renderHistory(hist, start, more); }
+        finally { more.disabled = false; }
+      };
+    } else earlier?.remove();
+    if (earlier && nodes.length) {
+      const first = nodes[0] as HTMLElement;
+      first.tabIndex = -1;
+      first.focus({preventScroll: true});
+      this.msgsEl.scrollTop = 0;
+    } else this.scrollLatest();
     // Render the visible end first. Stop scheduling work when the document changes.
     const renderNext = async () => {
-      while (this.source === source && renders.length) {
+      while (!this.closed && this.sourceEpoch === epoch && renders.length) {
         const {bubble, content} = renders.pop();
         if (!this.msgsEl.contains(bubble)) return;
         await this.renderInto(bubble, content, source);
       }
     };
     await Promise.all(Array.from({length: Math.min(4, renders.length)}, renderNext));
-    if (this.source === source) this.scrollLatest();
+    if (!earlier && !this.closed && this.sourceEpoch === epoch) this.scrollLatest();
   }
 
   private appendUser(text: string, parent = this.msgsEl) {
-    parent.querySelector(".air-empty")?.remove();
+    const empty = parent === this.msgsEl && parent.firstElementChild;
+    if (empty && empty.classList.contains("air-empty")) empty.remove();
     const msg = parent.createDiv("air-msg air-msg-user");
     msg.createDiv({cls: "air-bubble", text});
     if (parent === this.msgsEl) this.scrollLatest();
@@ -732,7 +763,7 @@ export class AIReaderView extends ItemView {
 
       const fmt = this.plugin.llm.fmt();
       const tools = toolSchemas(fmt, { serper: this.serperOn(), highlight: source.kind === "md" });
-      const tc = this.buildToolCtx(source, blocks);
+      let tc: ToolCtx | undefined;
       let trace: ReturnType<AIReaderView["createToolTrace"]>;
       let answerEl = bubble.createDiv("air-answer");
       let full = "";
@@ -747,6 +778,7 @@ export class AIReaderView extends ItemView {
         }, stopped, meta, controller.signal).finally(() => preview.dispose());
         ensureCurrent();
         if (res.calls && res.calls.length && !this.cancel) {
+          tc ??= this.buildToolCtx(source, blocks);
           this.plugin.llm.pushAssistantToolTurn(fmt, messages, { text: res.text, calls: res.calls });
           trace ??= this.createToolTrace(bubble);
           if (res.text?.trim()) {
@@ -783,7 +815,7 @@ export class AIReaderView extends ItemView {
       commit(full);
       this.addActions(msg, full, text, source);
       this.addMetaLine(msg, meta, full);
-      if (tc.run.keys.length) this.renderAgentSummary(bubble, source, tc);
+      if (tc?.run.keys.length) this.renderAgentSummary(bubble, source, tc);
       this.setStatus("");
       if (opts.autoApply) {
         const n = await this.autoApplyDirectives(source, full);
@@ -840,7 +872,7 @@ export class AIReaderView extends ItemView {
 
   // --------------------------------------------------------------- tool ctx
   private buildToolCtx(source: SourceDoc, blocks: Block[]): ToolCtx {
-    const byId = new Map(blocks.map((b) => [b.id, b]));
+    const byId = indexBlocks(blocks);
     return {
       sections: buildSections(blocks), byId, blocks,
       run: { keys: [], applied: [] }, tally: {}, reads: 0,
@@ -883,7 +915,7 @@ export class AIReaderView extends ItemView {
       if (r.outcome) header.createSpan({cls: "air-tool-outcome", text: r.outcome});
       if (r.bodyText) row.createDiv({cls: "air-tool-body", text: r.bodyText});
       else if (r.jumpId != null) header.onclick = () => {
-        const block = this.source?.blocks?.find(b => b.id === r.jumpId);
+        const block = this.source?.blocks && indexBlocks(this.source.blocks).get(r.jumpId);
         if (block) void this.navigateTo(block);
       };
     }};
@@ -898,12 +930,13 @@ export class AIReaderView extends ItemView {
     const source = this.source;
     const epoch = this.sourceEpoch;
     this.streaming = true; this.cancel = false; this.updateSendButton();
-    let blocks: Block[];
+    let tc: ToolCtx;
     try {
-      blocks = await this.ensureBlocks(source);
+      const blocks = await this.ensureBlocks(source);
       if (this.source !== source) return;
       if (this.cancel) throw new Error("已停止。");
-      if (!buildSections(blocks).length) throw new Error("无法提取正文结构。");
+      tc = this.buildToolCtx(source, blocks);
+      if (!tc.sections.length) throw new Error("无法提取正文结构。");
     } catch (e: any) {
       if (this.source === source) {
         this.streaming = false;
@@ -919,7 +952,6 @@ export class AIReaderView extends ItemView {
     const headline = bubble.createDiv({ cls: "air-agent-sum", text: "正在阅读并标注…" });
     const trace = this.createToolTrace(bubble);
 
-    const tc = this.buildToolCtx(source, blocks);
     let steps = 0;
     const setHead = () => headline.setText("阅读并标注中… 第 " + steps + " 步 · 已标注 " + tc.run.keys.length + " 处");
 
@@ -1005,7 +1037,7 @@ export class AIReaderView extends ItemView {
 
   // Apply [[hl]]/[[note]] directives from an answer to the source of that answer.
   private async autoApplyDirectives(source: SourceDoc, text: string): Promise<number> {
-    const byId = new Map((await this.ensureBlocks(source)).map((b) => [b.id, b]));
+    const byId = indexBlocks(await this.ensureBlocks(source));
     const re = /(?:\b(contribution|method|result|limitation|keyterm)\b[^\[]{0,40})?\[\[(hl|note):B?(\d+)(?:\|([^\]]*))?\]\]/gi;
     const perBlock = new Map<number, { comment: string; category: string | null }>();
     let m: RegExpExecArray | null;

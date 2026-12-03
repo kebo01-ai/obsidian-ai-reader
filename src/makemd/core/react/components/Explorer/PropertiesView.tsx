@@ -68,22 +68,17 @@ export const PropertiesView = (props: {
   const refreshData = async () => {
     const pathContexts: Set<string> =
       props.superstate.spacesMap.get(pathState.path) ?? new Set();
-    const columns = (
-      await Promise.all(
-        [...pathContexts].map(async (f) =>
-          props.superstate.spaceManager
-            .readTable(f, defaultContextSchemaID)
-            .then((f) => f.cols ?? [])
-        )
-      )
-    ).reduce((p, c) => [...p, ...c], []);
+    const columns = await Promise.all(
+      [...pathContexts].map(path => props.superstate.spaceManager.readContextColumns(path))
+    );
+    const contextKeys = new Set(columns.flat().map(column => column.name));
     const newCols = [];
     const newValues: Record<string, string> = {};
     const properties = pathState?.metadata?.property ?? {};
     const fmKeys = uniqCaseInsensitive([
       ...Object.keys(properties),
       ...(tableData?.cols?.map((f) => f.name) ?? []),
-    ]).filter((f) => !columns.some((g) => g.name == f));
+    ]).filter((f) => !contextKeys.has(f));
     const cols: SpaceTableColumn[] = fmKeys.map(
       (f) =>
         tableData?.cols?.find((g) => g.name == f) ?? {
@@ -103,14 +98,10 @@ export const PropertiesView = (props: {
     setCols(
       newCols.filter((f) => !props.excludeKeys?.some((g) => g == f.name))
     );
-    setExcludeKeys([
-      ...(props.superstate.settings.hideFrontmatter
-        ? columns.map((f) => f.name)
-        : []),
-    ]);
+    setExcludeKeys(props.superstate.settings.hideFrontmatter ? [...contextKeys] : []);
     setValues(
       linkContextRow(
-        props.superstate.formulaContext,
+        () => props.superstate.formulaContext,
         props.superstate.pathsIndex,
         props.superstate.contextsIndex,
         props.superstate.spacesMap,

@@ -333,7 +333,10 @@ public api: API;
 
     public  getSpaceItems(spacePath: string) : PathStateWithRank[] {
         const items = [...this.spacesMap.getInverse(spacePath)]
-        const ranks = this.contextsIndex.get(spacePath)?.paths ?? [];
+        const ranks = new Map<string, number>();
+        (this.contextsIndex.get(spacePath)?.paths ?? []).forEach((path, i) => {
+            if (!ranks.has(path)) ranks.set(path, i); // Legacy cache entries may repeat paths.
+        });
         
         return items.map<PathStateWithRank>((f, i) => {
             if (this.spacesIndex.has(f)) {
@@ -345,7 +348,7 @@ public api: API;
   
             return {
               ...pathCache,
-              rank: ranks.indexOf(f),
+              rank: ranks.get(f) ?? -1,
             } as PathStateWithRank;
           })
           .filter((f) => f?.hidden != true && f.path != spacePath)
@@ -937,7 +940,7 @@ public async updateSpaceMetadata (spacePath: string, metadata: SpaceDefinition) 
                 }
             }
             }
-            properties = await this.spaceManager.readProperties(space.notePath).then(f => linkContextRow(this.formulaContext, this.pathsIndex, this.contextsIndex, this.spacesMap, f, propertyTypes, pathState, this.settings));
+            properties = await this.spaceManager.readProperties(space.notePath).then(f => linkContextRow(() => this.formulaContext, this.pathsIndex, this.contextsIndex, this.spacesMap, f, propertyTypes, pathState, this.settings));
         }
    
         [...this.spacesMap.get(space.path)].map(f => this.contextsIndex.get(f)).forEach((f) => {

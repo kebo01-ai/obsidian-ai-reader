@@ -123,20 +123,21 @@ export class Indexer {
                 const dbExists = space?.path && await spaceManager.contextInitiated(space.path);
                 return {
                     space, dbExists, mdb: space?.path ? await spaceManager.readAllTables(space.path) : null,
-                    paths: [...spacesMap.getInverse(job.path)], settings, pathsIndex, spacesMap, contextsIndex, options: job.payload,
+                    paths: [...spacesMap.getInverse(job.path)], settings, pathsIndex, options: job.payload,
+                    ...(job.payload?.calculate ? {spacesMap, contextsIndex} : {}),
                 } satisfies ContextWorkerPayload;
             }
             case 'contexts': {
-                const map = new Map();
+                const map: BatchContextWorkerPayload["map"] = new Map();
                 for (const state of this.cache.allSpaces()) {
                     if (this.disposed) return;
                     if (state.type === 'default') continue;
                     const space = state.space;
                     const dbExists = await spaceManager.contextInitiated(space.path);
                     const mdb = await spaceManager.readAllTables(space.path);
-                    map.set(space.path, {space, mdb, dbExists, paths: [...spacesMap.getInverse(space.path)], settings, spacesMap, contextsIndex});
+                    map.set(space.path, {space, mdb, dbExists, paths: [...spacesMap.getInverse(space.path)]});
                 }
-                return {map, pathsIndex, settings, spacesMap, contextsIndex} satisfies BatchContextWorkerPayload;
+                return {map, pathsIndex, settings} satisfies BatchContextWorkerPayload;
             }
             default:
                 throw new Error(`Unknown index job: ${job.type}`);

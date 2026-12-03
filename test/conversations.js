@@ -51,5 +51,38 @@ exports.run = async ({Conversations, cachedConversationMetadata, legacyCacheKey}
   assert.equal(reopened.items.size, 3);
   assert.deepEqual(await reopened.messages(item), []);
   assert.equal(await a.read(old), before);
+  // A warm catalog validates headers in bounded batches and rereads only files
+  // whose size or mtime changed, without exposing filesystem completion order.
+  for (let i = 0; i < 8; i++) await store.save(store.draft("Other.md"), messages);
+  const order = [...store.items.keys()];
+  const changed = store.items.get(order[2]);
+  const changedPath = plugin + "/conversations/" + changed.id + ".json";
+  const record = JSON.parse(await a.read(changedPath));
+  await a.write(changedPath, JSON.stringify({...record, title: "Updated outside the plugin"}));
+  const stat = a.stat, read = a.read, bodyReads = [];
+  let inFlight = 0, peak = 0;
+  a.stat = async path => {
+    inFlight++;
+    peak = Math.max(peak, inFlight);
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      return await stat(path);
+    } finally { inFlight--; }
+  };
+  a.read = async path => { bodyReads.push(path); return read(path); };
+  const catalog = new Conversations(app, "ai-reader");
+  await catalog.ready();
+  assert.equal(peak, 4);
+  assert.deepEqual([...catalog.items.keys()], order);
+  assert.deepEqual(bodyReads, [changedPath]);
+  assert.equal(catalog.items.get(changed.id).title, "Updated outside the plugin");
+  const unavailable = plugin + "/conversations/" + changed.id + ".json";
+  const missing = new Error("ENOENT: removed after the directory listing");
+  a.stat = async path => { if (path === unavailable) throw missing; return stat(path); };
+  const partial = new Conversations(app, "ai-reader"), errors = [];
+  partial.report = (file, error) => errors.push([file, error]);
+  await partial.ready();
+  assert.deepEqual([...partial.items.keys()], order.filter(id => id !== changed.id));
+  assert.deepEqual(errors, [[unavailable, missing]]);
   console.log("Conversation migration, restart, folder rename and ordered writes OK");
 };

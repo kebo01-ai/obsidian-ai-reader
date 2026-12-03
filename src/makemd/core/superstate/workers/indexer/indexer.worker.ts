@@ -15,9 +15,9 @@ ctx.onmessage = async evt => {
         if (job.type == 'path') {
             result = parsePath(payload);
         } else if (job.type == 'context') {
-            result = parseContext(payload, contextFormulas())
+            result = parseContext(payload, contextFormulas)
         } else if (job.type == 'contexts') {
-            result = parseAllContexts(payload, contextFormulas())
+            result = parseAllContexts(payload, contextFormulas)
         } else if (job.type == 'paths') {
             result = parseAllPaths(payload)
         } else if (job.type == 'index') {

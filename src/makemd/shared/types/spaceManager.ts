@@ -49,6 +49,7 @@ getContextsIndexMap: () => Map<string, ContextState>
     deleteSpace(path: string): void;
     childrenForSpace(path: string): string[];
     contextForSpace(path: string): Promise<SpaceTable>;
+    readContextColumns(path: string): Promise<SpaceProperty[]>;
     tablesForSpace(path: string): Promise<SpaceTableSchema[]>;
     spaceInitiated(path: string): Promise<boolean>;
     contextInitiated(path: string): Promise<boolean>;
@@ -130,6 +131,7 @@ export abstract class SpaceAdapter {
 
   //Space Features
   public contextForSpace: (path: string) => Promise<SpaceTable>;
+  public readContextColumns?: (path: string) => Promise<SpaceProperty[]>;
 
   //Context
   public contextInitiated: (path: string) => Promise<boolean>;
@@ -208,4 +210,4 @@ export abstract class SpaceAdapter {
   public saveTemplate: (path: string, space: string) => Promise<string>;
   public deleteTemplate: (path: string, space: string) => Promise<void>;
 }
-  
+

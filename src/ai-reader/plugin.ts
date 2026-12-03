@@ -3,7 +3,7 @@ import { App, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { AIReaderSettings, DEFAULT_SETTINGS, ChatMessage } from "../types";
 import { LLM } from "../llm";
 import { Annotator } from "../annotate";
-import { PdfAnnotator } from "../pdf-annotate";
+import type { PdfAnnotator } from "../pdf-annotate";
 import { MarkdownBlocks } from "./markdown-blocks";
 import { Conversations } from "./conversations";
 import { Persist } from "../persist";
@@ -36,7 +36,14 @@ export default class AIReaderPlugin {
   editorPreferences!: EditorPreferences;
   llm!: LLM;
   annotator!: Annotator;
-  pdfAnnotator!: PdfAnnotator;
+  private pdfAnnotations?: PdfAnnotator;
+  get pdfAnnotator(): PdfAnnotator {
+    if (!this.pdfAnnotations) {
+      const {PdfAnnotator}: typeof import("../pdf-annotate") = require("../pdf-annotate");
+      this.pdfAnnotations = new PdfAnnotator(this.app.vault);
+    }
+    return this.pdfAnnotations;
+  }
   persist!: Persist;
 
   conversations!: Conversations;
@@ -60,7 +67,6 @@ export default class AIReaderPlugin {
     if (this.disposed) return;
     this.llm = new LLM(() => this.settings);
     this.annotator = new Annotator(this.app);
-    this.pdfAnnotator = new PdfAnnotator(this.app.vault);
     this.persist = new Persist(this.app, "ai-reader", "obsidian-ai-reader");
 
     this.conversations = new Conversations(this.app, this.manifest.id);

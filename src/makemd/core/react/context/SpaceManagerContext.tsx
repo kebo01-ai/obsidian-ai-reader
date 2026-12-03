@@ -6,8 +6,8 @@ import {
 import { formulas } from "core/utils/formula/formulas";
 import { Superstate } from "makemd-core";
 import i18n from "shared/i18n";
-import * as math from "mathjs";
-import { all } from "mathjs";
+import type { MathJsInstance } from "mathjs";
+import { formulaMath } from "core/utils/formula/context";
 import React, { createContext, useCallback, useContext, useMemo } from "react";
 import { IAPI } from "shared/types/api";
 import { PathCache } from "shared/types/caches";
@@ -144,25 +144,28 @@ interface MKitSpaceManagerProviderProps {
   children: React.ReactNode;
 }
 
+// A normal note can mount this provider to display its header without ever
+// processing a table. Kit previews keep their own original operator semantics.
+function lazyTableFormulas(superstate?: Superstate) {
+  let cached: MathJsInstance;
+  return () => {
+    if (cached) return cached;
+    const existing = superstate?.formulaContext;
+    if (existing) return cached = existing;
+    const {create, all} = formulaMath();
+    const context = create(all, {matrix: "Array"});
+    context.import(formulas, {override: true});
+    return cached = context;
+  };
+}
+
 export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
   superstate,
   children,
 }) => {
   const mkitContext = useMKitPreviewContext();
 
-  // Create formula context for regular provider
-  const formulaContext = useMemo(() => {
-    // Use superstate's formula context if available, otherwise create one
-    if (superstate?.formulaContext) {
-      return superstate.formulaContext;
-    }
-    const config: math.ConfigOptions = {
-      matrix: "Array",
-    };
-    const runContext = math.create(all, config);
-    runContext.import(formulas, { override: true });
-    return runContext;
-  }, [superstate]);
+  const tableFormulas = useMemo(() => lazyTableFormulas(superstate), [superstate]);
 
   // MKit path utilities
   const isMKitPath = useCallback((path: string): boolean => {
@@ -235,7 +238,7 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
           const table = mkitSpaceData.contextTables[schema];
 
           // Apply linkContextRow for MKit data
-          if (table.rows && table.cols && table.cols.length > 0) {
+          if (table.rows?.length && table.cols?.length) {
             // Use getPathsIndexMap and getContextsIndexMap from MKit context
             const pathsMap = mkitContext?.getPathsIndexMap
               ? mkitContext.getPathsIndexMap()
@@ -254,7 +257,7 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
             // Apply linkContextRow to each row
             const processedRows = table.rows.map((row: any) =>
               linkContextRow(
-                formulaContext,
+                tableFormulas,
                 pathsMap,
                 contextsMap,
                 spacesMap,
@@ -281,7 +284,7 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
         const table = await superstate.spaceManager.readTable(path, schema);
 
         // Apply linkContextRow for regular data using getPathsIndexMap
-        if (table && table.rows && table.cols && table.cols.length > 0) {
+        if (table && table.rows?.length && table.cols?.length) {
           // Use getPathsIndexMap and getContextsIndexMap for consistent access
           const pathsMap = getPathsIndexMap();
           const contextsMap = getContextsIndexMap();
@@ -291,7 +294,7 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
             const dependencies = propertyDependencies(table.cols);
             const processedRows = table.rows.map((row: any) =>
               linkContextRow(
-                formulaContext,
+                tableFormulas,
                 pathsMap,
                 contextsMap,
                 superstate.spacesMap || new IndexMap(),
@@ -320,7 +323,7 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
       isMKitPath,
       convertMKitPath,
       superstate,
-      formulaContext,
+      tableFormulas,
       getPathsIndexMap,
       getContextsIndexMap,
     ]
@@ -1041,7 +1044,7 @@ export const SpaceManagerProvider: React.FC<SpaceManagerProviderProps> = ({
       isMKitPath,
       getContextsIndexMap,
       superstate?.spaceManager,
-      formulaContext,
+      tableFormulas,
     ]
   );
 
@@ -1065,15 +1068,7 @@ export const useSpaceManager = (): SpaceManagerContextType => {
 export const MKitSpaceManagerProvider: React.FC<
   MKitSpaceManagerProviderProps
 > = ({ mkitContext, superstate, children }) => {
-  // Create formula context for MKit
-  const formulaContext = useMemo(() => {
-    const config: math.ConfigOptions = {
-      matrix: "Array",
-    };
-    const runContext = math.create(all, config);
-    runContext.import(formulas, { override: true });
-    return runContext;
-  }, []);
+  const tableFormulas = useMemo(() => lazyTableFormulas(), []);
 
   // MKit path utilities
   const isMKitPath = useCallback((path: string): boolean => {
@@ -1117,7 +1112,7 @@ export const MKitSpaceManagerProvider: React.FC<
         const table = spaceData.contextTables[schema];
 
         // Apply linkContextRow to calculate formulas and aggregates
-        if (table.rows && table.cols && table.cols.length > 0) {
+        if (table.rows?.length && table.cols?.length) {
           // Use getPathsIndexMap and getContextsIndexMap from MKit context
           const pathsMap = mkitContext?.getPathsIndexMap
             ? mkitContext.getPathsIndexMap()
@@ -1136,7 +1131,7 @@ export const MKitSpaceManagerProvider: React.FC<
           // Apply linkContextRow to each row
           const processedRows = table.rows.map((row: any) =>
             linkContextRow(
-              formulaContext,
+              tableFormulas,
               pathsMap,
               contextsMap,
               spacesMap,
@@ -1159,7 +1154,7 @@ export const MKitSpaceManagerProvider: React.FC<
 
       return null;
     },
-    [mkitContext, convertMKitPath, formulaContext]
+    [mkitContext, convertMKitPath, tableFormulas]
   );
 
   const saveTable = useCallback(
@@ -1718,7 +1713,7 @@ export const MKitSpaceManagerProvider: React.FC<
     isMKitPath,
     getContextsIndexMap,
     superstate,
-    formulaContext,
+    tableFormulas,
   ]);
   const api = useMemo(() => {
     const kitAPI = new API(superstate, contextValue);

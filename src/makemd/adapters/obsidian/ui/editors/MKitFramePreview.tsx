@@ -217,7 +217,7 @@ export const MKitFramePreview: React.FC<
   const spaceManagerContext = useSpaceManager() || superstate.spaceManager;
 const frameProps = useMemo(() => {
   return linkContextRow(
-              superstate.formulaContext,
+              () => superstate.formulaContext,
               spaceManagerContext.getPathsIndexMap(),
               spaceManagerContext.getContextsIndexMap(),
               superstate.spacesMap,

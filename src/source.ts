@@ -149,6 +149,19 @@ export function figIndex(blocks: Block[]): string {
   return figs.length ? "\n\nFigures/tables/formulas index:\n" + figs.join("\n") : "";
 }
 
+// Parsed arrays represent a single document revision. Citations and tools can
+// share their lookup until that revision is no longer referenced.
+const idsByRevision = new WeakMap<Block[], Map<number, Block>>();
+export function indexBlocks(blocks: Block[]) {
+  let index = idsByRevision.get(blocks);
+  if (!index) {
+    index = new Map<number, Block>();
+    for (const block of blocks) index.set(block.id, block);
+    idsByRevision.set(blocks, index);
+  }
+  return index;
+}
+
 // Group blocks into sections by preceding heading (ported from _buildSections).
 export function buildSections(blocks: Block[]): Section[] {
   const sections: Section[] = []; let cur: Section | null = null;

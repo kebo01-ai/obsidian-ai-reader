@@ -22,6 +22,7 @@ type MDBContent = {
     table: DBTable,
     tables: DBTables,
     mdbTable: SpaceTable,
+    mdbColumns: SpaceProperty[],
     mdbTables: SpaceTables,
     mdbFrame: MDBFrame,
     mdbCommand: Command,
@@ -73,7 +74,7 @@ export class MDBFileTypeAdapter implements FileTypeAdapter<MDB, MDBContent> {
     }
     
     public contentTypes (file: AFile) {
-        return ['schemas', 'fields', 'tables', 'field', 'table', 'schema', 'field', 'mdbTable', 'mdbTables', 'mdbFrame', 'mdbCommand', 'mdbCommands'] as Array<keyof MDBContent>;
+        return ['schemas', 'fields', 'tables', 'field', 'table', 'schema', 'field', 'mdbColumns', 'mdbTable', 'mdbTables', 'mdbFrame', 'mdbCommand', 'mdbCommands'] as Array<keyof MDBContent>;
     }
     public cacheTypes (file: AFile) {
         return ['schemas', 'fields', 'tables'] as Array<keyof MDB>;
@@ -107,6 +108,9 @@ export class MDBFileTypeAdapter implements FileTypeAdapter<MDB, MDBContent> {
         
         if (fragmentType == 'mdbTables') {
             return getMDBTables(this, file.path);
+        }
+        if (fragmentType == 'mdbColumns') {
+            return (await getMDBTable(this, file.path, fragmentId, false))?.cols;
         }
         if (fragmentType == 'mdbTable') {
             return getMDBTable(this, file.path, fragmentId);

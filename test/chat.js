@@ -299,6 +299,40 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     await pendingAnswer;
     assert.equal(plugin.chatStore.get(plugin.conversations.lastId).at(-1).content, sourceAnswer);
     assert.equal(live.querySelector(".air-stream-tail"), null);
+    // The full transcript stays available to export and the model; rendering and
+    // reading source blocks advance only into pages the user actually opens.
+    const archived = plugin.conversations.draft(a.path);
+    const saved = Array.from({length: 27}, (_, i) => [
+      {role: "user", content: "archived question " + i},
+      {role: "assistant", content: i < 2 ? "old citation [B0]" : "archived answer " + i},
+    ]).flat();
+    await plugin.conversations.save(archived, saved);
+    let sourceReads = 0, renders = 0;
+    const sourceBlocks = plugin.markdownBlocks.get;
+    plugin.markdownBlocks.get = async (...args) => { sourceReads++; return sourceBlocks(...args); };
+    globalThis.fixtureMarkdownRender = () => { renders++; };
+    try {
+      await second.showSession(archived);
+      const older = () => second.contentEl.querySelector(".air-history-earlier");
+      const users = () => Array.from(second.contentEl.querySelectorAll(".air-msg-user .air-bubble"), e => e.textContent);
+      assert.equal(renders, 12);
+      assert.equal(sourceReads, 0);
+      assert.equal(users()[0], "archived question 15");
+      assert.equal(plugin.chatStore.get(archived.id).length, 54);
+      await older().onclick();
+      assert.equal(users()[0], "archived question 3");
+      assert.equal(sourceReads, 0);
+      await older().onclick();
+      assert.equal(sourceReads, 1);
+      assert.equal(renders, 27);
+      assert.deepEqual(users(), saved.filter(m => m.role === "user").map(m => m.content));
+      assert.equal(older(), null);
+      assert.equal(second.contentEl.querySelectorAll(".air-regen").length, 1);
+      assert.equal(second.contentEl.querySelectorAll(".air-ref").length, 2);
+    } finally {
+      plugin.markdownBlocks.get = sourceBlocks;
+      delete globalThis.fixtureMarkdownRender;
+    }
     await second.onClose();
 
     // Stop before the provider sends even its first chunk.

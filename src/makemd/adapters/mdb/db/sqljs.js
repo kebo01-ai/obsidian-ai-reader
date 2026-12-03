@@ -1,9 +1,12 @@
-import initSqlJs from "sql.js";
-import sql_wasm from "sqljs/sql-wasm.wasm";
+import sqliteGzip from "sqljs/sql-wasm.wasm";
 
-export const loadSQL = async () => {
-  const sql = await initSqlJs({
-    wasmBinary: sql_wasm,
-  });
-  return sql;
-};
+// sql.js shares its initialization promise. Share the argument preparation too.
+let engine;
+export function loadSQL() {
+  if (!engine) {
+    const initSqlJs = require("sql.js");
+    const wasmBinary = require("zlib").gunzipSync(Buffer.from(sqliteGzip, "base64"));
+    engine = initSqlJs({wasmBinary});
+  }
+  return engine;
+}

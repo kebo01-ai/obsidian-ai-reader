@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 
-module.exports = async ({PulseIndex, dayNumber, HomeActivity, TFile, summarizeWeeks}) => {
+module.exports = async ({PulseIndex, dayNumber, HomeActivity, HomePulseSource, TFile, summarizeWeeks}) => {
   const now = new Date(2026, 10, 2, 9);
   const today = dayNumber(now);
   const pulse = new PulseIndex();
@@ -64,12 +64,13 @@ module.exports = async ({PulseIndex, dayNumber, HomeActivity, TFile, summarizeWe
     ["chat-2", {id: "chat-2", title: "B chat", updated: +earlier, path: archive.path}],
   ]);
   const app = {loadLocalStorage() {}, saveLocalStorage() {},
-    vault: {on, getMarkdownFiles() { scans++; return [file, archive]; }, getAbstractFileByPath: p => p === file.path ? file : archive},
-    workspace: {on, onLayoutReady(f) { layout = f; }}};
+    vault: {on, offref: release => release(), getMarkdownFiles() { scans++; return [file, archive]; }, getAbstractFileByPath: p => p === file.path ? file : archive},
+    workspace: {on, offref: release => release(), onLayoutReady(f) { layout = f; }}};
   const reader = {conversations: {items: records},
     async openHistory() { handlers.get("ai-reader:catalog-changed")(records); },
     async openStoredConversation(id) { opened = id; }};
-  const panel = new HomeActivity(document.body, app, "fixture", () => reader);
+  const source = new HomePulseSource(app, "fixture");
+  const panel = new HomeActivity(document.body, app, source, () => reader);
   panel.register = panel.registerEvent = f => cleanup.push(f);
   const find = s => document.querySelector(s);
   const cells = () => document.querySelectorAll(".air-pulse-cell");
@@ -81,6 +82,14 @@ module.exports = async ({PulseIndex, dayNumber, HomeActivity, TFile, summarizeWe
     await new Promise(r => setTimeout(r, 45));
     assert.equal(scans, 1);
     assert.equal(cells().length, 365);
+    // A second visible embed shares live buckets and listeners. Its teardown must not cancel the first.
+    let secondUpdates = 0;
+    const unsubscribe = source.subscribe(() => secondUpdates++);
+    assert.equal(secondUpdates, 1);
+    assert.equal(scans, 1);
+    unsubscribe();
+    assert.ok(handlers.has("modify"));
+
     assert.match(find(".air-pulse-caption").textContent, /对话索引待载入/);
     find('[aria-label="统计范围"] button').click();
     assert.equal(cells().length, 90);
@@ -140,7 +149,7 @@ module.exports = async ({PulseIndex, dayNumber, HomeActivity, TFile, summarizeWe
     observe() {}
     disconnect() { disconnected = true; }
   };
-  const hiddenPanel = new HomeActivity(document.body, app, "fixture", () => reader);
+  const hiddenPanel = new HomeActivity(document.body, app, source, () => reader);
   const hiddenCleanup = [];
   hiddenPanel.register = hiddenPanel.registerEvent = f => hiddenCleanup.push(f);
   try {

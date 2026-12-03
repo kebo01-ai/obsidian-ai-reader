@@ -1,10 +1,15 @@
-import * as math from "mathjs";
+import type * as math from "mathjs";
 import { formulas } from "./formulas";
 
 const programs = new WeakMap<math.MathJsInstance, Map<string, math.EvalFunction>>();
 
+export function formulaMath(): typeof import("./math-runtime") {
+  return require("./math-runtime");
+}
+
 // Space formulas historically allow JS string addition and coercive comparisons.
 export function createFormulaContext() {
+  const math = formulaMath();
   const context = math.create({
     ...math.all,
     createAdd: math.factory("add", [], () => (a: any, b: any) => a + b),

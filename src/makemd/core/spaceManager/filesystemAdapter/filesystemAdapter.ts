@@ -13,7 +13,7 @@ import { linkContextRow, mergeContextRows, propertyDependencies, syncContextRow 
 import { runFormulaWithContext } from "core/utils/formula/parser";
 import { executeCode } from "core/utils/frames/runner";
 import { ensureArray, tagSpacePathFromTag } from "core/utils/strings";
-import { defaultContextTable, defaultFramesTable, defaultTablesForContext } from "schemas/mdb";
+import { defaultContextTable, defaultFramesTable, defaultMDBTableForContext, defaultTablesForContext } from "schemas/mdb";
 import { builtinSpacePathPrefix } from "shared/schemas/builtin";
 import { defaultContextDBSchema, defaultContextSchemaID } from "shared/schemas/context";
 import { defaultFieldsForContext, fieldSchema } from "shared/schemas/fields";
@@ -396,6 +396,13 @@ export class FilesystemSpaceAdapter implements SpaceAdapter {
     return this.fileSystem.readFileFragments(mdbFile, 'mdbTables')
   }
   
+  public async readContextColumns(path: string): Promise<SpaceProperty[]> {
+    const space = this.spaceInfoForPath(path);
+    const file = await this.fileSystem.getFile(space.dbPath);
+    const columns = file && await this.fileSystem.readFileFragments(file, 'mdbColumns', defaultContextSchemaID);
+    return columns ?? defaultMDBTableForContext(space).cols;
+  }
+
   public async readTable (path: string, schema: string) {
     const spaceInfo = this.spaceInfoForPath(path);
     const mdbFile = await this.fileSystem.getFile(spaceInfo.dbPath)
@@ -410,15 +417,19 @@ export class FilesystemSpaceAdapter implements SpaceAdapter {
         table = defaultTableDataForContext(this.spaceManager.superstate, spaceInfo);
       }
     }
-    const dependencies = propertyDependencies(table.cols);
     const pathsIndexMap = this.spaceManager.superstate.pathsIndex;
     const contextsIndexMap = this.spaceManager.superstate.contextsIndex;
     const pathState = pathsIndexMap.get(path);
     
     let rows = table.rows;
     if (schema == defaultContextDBSchema.id)
-      rows = mergeContextRows(this.spaceManager.superstate.getSpaceItems(path).map(f => f.path), table.rows, pathsIndexMap, this.spaceManager.superstate.spacesMap, pathState).map(f => syncContextRow(pathsIndexMap, f, table.cols, pathState))
-    rows = rows.map(f => linkContextRow(this.spaceManager.superstate.formulaContext, pathsIndexMap, contextsIndexMap, this.spaceManager.superstate.spacesMap, f, table.cols, pathState, this.spaceManager.superstate.settings, dependencies))
+      rows = mergeContextRows(this.spaceManager.superstate.getSpaceItems(path).map(f => f.path), table.rows, pathsIndexMap, pathState).rows.map(f => syncContextRow(pathsIndexMap, f, table.cols, pathState))
+    if (rows.length) {
+      const dependencies = propertyDependencies(table.cols);
+      const getFormulaContext = () => this.spaceManager.superstate.formulaContext;
+      rows = rows.map(row => linkContextRow(getFormulaContext, pathsIndexMap, contextsIndexMap,
+        this.spaceManager.superstate.spacesMap, row, table.cols, pathState, this.spaceManager.superstate.settings, dependencies));
+    }
     return {...table, rows}
   }
   public async spaceInitiated (path: string) {

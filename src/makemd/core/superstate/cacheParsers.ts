@@ -4,7 +4,7 @@ import { SpaceProperty, SpaceTable, SpaceTables } from "shared/types/mdb";
 import { ContextState, PathState, SpaceState } from "shared/types/PathState";
 import { MakeMDSettings } from "shared/types/settings";
 import { SpaceInfo } from "shared/types/spaceInfo";
-import { orderStringArrayByArray, uniq } from "shared/utils/array";
+import { uniq } from "shared/utils/array";
 
 import { builtinSpaces } from "core/types/space";
 import { linkContextRow, mergeContextRows, propertyDependencies, syncContextRow } from "core/utils/contexts/linkContextRow";
@@ -19,12 +19,13 @@ import { excludePathPredicate } from "utils/hide";
 import { parseLinkString, parseMultiString } from "utils/parsers";
 import { pathToString } from "utils/path";
 import { tagPathToTag } from "utils/tags";
+import { BatchSpaceMembership, dependencyOrderedSpaces } from "./spaceMembership";
 
 
 
-export const parseContextTableToCache = (space: SpaceInfo, mdb: SpaceTables, paths: string[], dbExists: boolean, pathsIndex: Map<string, PathState>, spacesMap: IndexMap, runContext: math.MathJsInstance, settings: MakeMDSettings, contextsIndex: Map<string, ContextState>, options: { force?: boolean, calculate?: boolean}) : { changed: boolean, cache: ContextState } => {
+export const parseContextTableToCache = (space: SpaceInfo, mdb: SpaceTables, paths: string[], dbExists: boolean, pathsIndex: Map<string, PathState>, spacesMap: IndexMap, getFormulaContext: () => math.MathJsInstance, settings: MakeMDSettings, contextsIndex: Map<string, ContextState>, options: { force?: boolean, calculate?: boolean}) : { changed: boolean, cache: ContextState } => {
 
-    const spaceMap : { [key: string] : { [key: string] : string[] } } = {};
+    const spaceMap : { [key: string] : { [key: string] : string[] } } = Object.create(null);
 
     if (!space) return {changed: false, cache: null}
     if (!mdb) {
@@ -47,18 +48,12 @@ export const parseContextTableToCache = (space: SpaceInfo, mdb: SpaceTables, pat
         cols = defaultContextFields.rows as SpaceProperty[];
     }
     const schema = mdb[defaultContextSchemaID]?.schema ?? defaultContextDBSchema;
-    const contextPaths = mdb[defaultContextSchemaID]?.rows?.map(f => f[PathPropertyName]) ?? [];
-    
-    const missingPaths = paths.filter(f => !contextPaths.includes(f));
-    const newPaths = [...orderStringArrayByArray(paths ?? [], contextPaths), ...missingPaths];
-    const dependencies = propertyDependencies(cols);
     const spacePath = pathsIndex.get(space.path);
-    let rows = mergeContextRows(paths, mdb[defaultContextSchemaID]?.rows ?? [], pathsIndex, spacesMap, spacePath)
-     
-    rows = rows.map(f => syncContextRow(pathsIndex, f, cols, spacePath))
-    if (options?.calculate) {
-     
-      rows = rows.map(f => linkContextRow(runContext, pathsIndex, contextsIndex, spacesMap, f, cols, spacePath, settings, dependencies))
+    const members = mergeContextRows(paths, mdb[defaultContextSchemaID]?.rows ?? [], pathsIndex, spacePath);
+    let rows = members.rows.map(row => syncContextRow(pathsIndex, row, cols, spacePath));
+    if (options?.calculate && rows.length) {
+      const dependencies = propertyDependencies(cols);
+      rows = rows.map(row => linkContextRow(getFormulaContext, pathsIndex, contextsIndex, spacesMap, row, cols, spacePath, settings, dependencies));
     }
 
     const contextTable : SpaceTable =  {
@@ -70,24 +65,27 @@ export const parseContextTableToCache = (space: SpaceInfo, mdb: SpaceTables, pat
     const contextCols = contextTable.cols?.filter(f => f.type.startsWith('context')) ?? [];
     const linkCols = contextTable.cols?.filter(f => f.type.startsWith('link')) ?? [];
     const contexts = uniq(contextCols.map(f => f.value))
-    contextCols.forEach(f => {
-        spaceMap[f.name] = {};
-        contextTable.rows.forEach(g => {
-            parseMultiString(g[f.name]).forEach(h =>
-                spaceMap[f.name][h] = [...(spaceMap[f.name][h] ?? []), g[PathPropertyName]]
-                )
-        });
-
-    })
-    
-    const outlinks = uniq(contextTable.rows.reduce((p, c) => uniq([...p, ...[...contextCols, ...linkCols].flatMap(f => parseMultiString(c[f.name]).map(f => parseLinkString(f)))]), []))
+    const outlinks = new Set<string>();
+    for (const col of contextCols) spaceMap[col.name] = Object.create(null);
+    for (const row of rows) {
+      for (const col of contextCols) {
+        const entries = spaceMap[col.name];
+        for (const value of parseMultiString(row[col.name])) {
+          (entries[value] ??= []).push(row[PathPropertyName]);
+          outlinks.add(parseLinkString(value));
+        }
+      }
+      for (const col of linkCols) {
+        for (const value of parseMultiString(row[col.name])) outlinks.add(parseLinkString(value));
+      }
+    }
     mdb[defaultContextSchemaID] = contextTable;
     const cache : ContextState = {
         contextTable,
         path: space.path,
         contexts: contexts,
-        outlinks: outlinks,
-        paths: newPaths,
+        outlinks: [...outlinks],
+        paths: members.paths,
         schemas,
         spaceMap,
         dbExists,
@@ -103,30 +101,27 @@ export const parseContextTableToCache = (space: SpaceInfo, mdb: SpaceTables, pat
 
 
 export const parseAllMetadata = (fileCache: Map<string, PathCache>, settings: MakeMDSettings, spacesCache: Map<string, SpaceState>,  oldCache: Map<string, PathState>) : {[key: string]: { changed: boolean, cache: PathState }} => {
-    const cache : {[key: string]: { changed: boolean, cache: PathState }} = {};
+    const cache : {[key: string]: { changed: boolean, cache: PathState }} = Object.create(null);
+    const membership = new BatchSpaceMembership(spacesCache);
     for (const [path, _pathCache] of fileCache) {
         const cachePath = settings.enableFolderNote ? spacesCache.get(path)?.space.notePath ?? path : path;
         const isFolderNote = settings.enableFolderNote && spacesCache.has(path);
         
-        const pathCache = fileCache.get(cachePath) ?? _pathCache;
+        let pathCache = fileCache.get(cachePath) ?? _pathCache;
         if (!pathCache)
             continue;
 
-        if (isFolderNote) {
-          
-          pathCache.file = _pathCache.file;
-          pathCache.parent = _pathCache.parent;
-          pathCache.subtype = _pathCache.subtype;
-          pathCache.type = _pathCache.type;
-          pathCache.contentTypes = _pathCache.contentTypes;
-
-      }
+        if (isFolderNote && pathCache !== _pathCache) {
+            // The note also has its own entry later in this same batch.
+            pathCache = {...pathCache, file: _pathCache.file, parent: _pathCache.parent,
+                subtype: _pathCache.subtype, type: _pathCache.type, contentTypes: _pathCache.contentTypes};
+        }
         const parent = _pathCache?.parent ?? '';
         const type = _pathCache?.type ?? '';
         const subtype = _pathCache?.subtype ?? '';
         const name = spacesCache.has(path) ? spacesCache.get(path).space.name : _pathCache?.label?.name;
         const oldMetadata = oldCache?.get(path);
-        const {changed, cache: metadata} = parseMetadata(path, settings, spacesCache, pathCache, name, type, subtype, parent, oldMetadata);
+        const {changed, cache: metadata} = parseMetadata(path, settings, spacesCache, pathCache, name, type, subtype, parent, oldMetadata, membership);
         cache[path] = { changed, cache: metadata };
     }
     return cache;
@@ -143,6 +138,7 @@ export const parseMetadata = (
   subtype: string,
   parent: string,
   oldMetadata: PathState,
+  membership?: BatchSpaceMembership,
 ): { changed: boolean; cache: PathState } => {
   if (!pathCache) return { changed: false, cache: null };
     const defaultSticker = (
@@ -265,63 +261,32 @@ export const parseMetadata = (
     spaces.push(tagSpacePathFromTag(s));
     spaceNames.push(s);
     }
-    const evaledSpaces = new Set<string>();
-    const evalSpace = (s: string, space: SpaceState) => {
-      
-        if (evaledSpaces.has(s)) return;
-        evaledSpaces.add(s);
-        if (space.dependencies?.length > 0) {
-            for (const dep of space.dependencies) {
-                if (spacesCache.has(dep)) {
-          evalSpace(dep, spacesCache.get(dep));
-                }
-            }
-        }
-        
-        if (space.space.notePath == path && space.path != space.space.notePath) {
-            isSpaceNote = true;
-            spacePath = space.path;
-            if (settings.enableFolderNote)
-                hidden = true;
-        }
-        if (subtype != 'tag' && subtype != 'default') {
-            if (space.space && space.space.path == parent) {
-        spaces.push(s);
-        spaceNames.push(space.name);
-                return;
-            }
-        }
-        if (space.metadata?.joins?.length > 0) {
-      if (
-        pathByJoins(
-          space.metadata.joins,
-          { ...pathState, spaces },
-          space.properties,
-        )
-      ) {
-              spaces.push(s);
-              spaceNames.push(space.name);
-              liveSpaces.push(s);
-              return;
-            }
-        }
-    if (space.metadata?.links?.length > 0) {
-      const spaceItem = (space.metadata?.links ?? []).find(
-        (f) => f == pathState.path,
-      );
-            if (spaceItem) {
-              if (subtype != 'md' && subtype != 'folder' && space.type == 'tag') {
-                tags.push(tagPathToTag(space.path))
-              }
-                spaces.push(s);
-        spaceNames.push(space.name);
-                linkedSpaces.push(s);
-        }
+  const candidates = membership?.matching(path, parent) ?? dependencyOrderedSpaces(spacesCache);
+  for (const [key, space] of candidates) {
+    if (space.space.notePath === path && space.path !== path) {
+      isSpaceNote = true;
+      spacePath = space.path;
+      if (settings.enableFolderNote) hidden = true;
     }
-  };
-    for (const [s, space] of spacesCache) {
-        evalSpace(s, space);
+    if (subtype !== 'tag' && subtype !== 'default' && space.space.path === parent) {
+      spaces.push(key);
+      spaceNames.push(space.name);
+      continue;
     }
+    if (space.metadata?.joins?.length && pathByJoins(space.metadata.joins, {...pathState, spaces}, space.properties)) {
+      spaces.push(key);
+      spaceNames.push(space.name);
+      liveSpaces.push(key);
+      continue;
+    }
+    const linked = membership ? membership.linksTo(path, key) : !!path && space.metadata?.links?.includes(path);
+    if (linked) {
+      if (subtype !== 'md' && subtype !== 'folder' && space.type === 'tag') tags.push(tagPathToTag(space.path));
+      spaces.push(key);
+      spaceNames.push(space.name);
+      linkedSpaces.push(key);
+    }
+  }
 
   const newTags = getTagsFromCache(spacesCache, spaces);
   spaces.push(...newTags.map((f) => tagSpacePathFromTag(f)));

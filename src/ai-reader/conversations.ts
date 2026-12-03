@@ -94,18 +94,28 @@ export class Conversations {
     this.lastId = state?.lastId || "";
     this.cache = {};
     if (!(await a.exists(this.dir))) await a.mkdir(this.dir);
-    for (const file of (await a.list(this.dir)).files) {
-      const name = file.split("/").pop()!;
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0,-5);
-      const stat = await a.stat(file);
-      const cached = state?.cache?.[id];
+    const files = (await a.list(this.dir)).files.filter(file => file.endsWith(".json"));
+    const loadHeader = async (file: string) => {
+      const id = file.slice(file.lastIndexOf("/") + 1, -5);
       try {
+        const stat = await a.stat(file);
+        const cached = state?.cache?.[id];
         const item = cached?.item?.id === id && stat && cached.mtime === stat.mtime && cached.size === stat.size
           ? cached.item : this.metadata(await this.readRecord(id));
+        return {id, item, stat};
+      } catch (e) { this.report(file, e); }
+    };
+    // Bound in-flight reads of potentially large transcripts. Insert in listing
+    // order so parallel filesystem responses cannot reorder the catalog.
+    const batchSize = 4;
+    for (let i = 0; i < files.length; i += batchSize) {
+      const headers = await Promise.all(files.slice(i, i + batchSize).map(loadHeader));
+      for (const entry of headers) {
+        if (!entry) continue;
+        const {id, item, stat} = entry;
         this.items.set(id, item);
         if (stat) this.cache[id] = {mtime: stat.mtime, size: stat.size, item};
-      } catch (e) { this.report(file, e); }
+      }
     }
     await this.importLegacy();
     this.catalogChanged();

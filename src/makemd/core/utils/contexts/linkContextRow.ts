@@ -1,6 +1,7 @@
 import { parseFieldValue, parseFlexValue } from "core/schemas/parseFieldValue";
 import { resolvePath } from "core/superstate/utils/path";
-import { ConstantNode, FunctionNode, parse } from "mathjs";
+import type { ConstantNode, FunctionNode } from "mathjs";
+import { formulaMath } from "../formula/context";
 import { PathPropertyName } from "shared/types/context";
 import { IndexMap } from "shared/types/indexMap";
 import { DBRow, DBRows, SpaceProperty } from "shared/types/mdb";
@@ -32,9 +33,12 @@ export const propertyDependencies = (fields: SpaceProperty[]) => {
   const graph = new Map<string, Set<string>>();
   fields.filter((f) => f.type == "fileprop" || f.name.toLowerCase().startsWith('tags')).forEach((f) => {
     const { value } = parseFieldValue(f.value, f.type);
+    // Only expressions containing the identifier can contribute prop(...) edges.
+    // Fields without edges are still added in the final visit below.
+    if (typeof value !== "string" || !value.includes("prop")) return;
     const localDependencies = []
   try {
-    const deps = parse(value).filter((f) => f.type == 'FunctionNode').filter(f => (f as FunctionNode).fn.name == 'prop' && (f as FunctionNode).args[0].type == 'ConstantNode').map(f => ((f as FunctionNode).args[0] as ConstantNode)?.value as unknown as string)
+    const deps = formulaMath().parse(value).filter((f) => f.type == 'FunctionNode').filter(f => (f as FunctionNode).fn.name == 'prop' && (f as FunctionNode).args[0].type == 'ConstantNode').map(f => ((f as FunctionNode).args[0] as ConstantNode)?.value as unknown as string)
     localDependencies.push(...deps)
   }
   catch (e) {
@@ -106,24 +110,26 @@ const resolvedPath = resolvePath(_row[PathPropertyName], path?.path, (spacePath)
   }
 }
 
-export const mergeContextRows = ( paths: string[], rows: DBRows, pathStates: Map<string, PathState>, spaceMap: IndexMap, path: PathState) => {
-
-  // Filter existing rows to only include valid paths, preserving database order (rank)
-  const validRows = rows.filter(row => {
-    const resolvedPath = resolvePath(row[PathPropertyName], path?.path, (spacePath) => pathStates.get(spacePath)?.type == 'space');
-    return paths.includes(resolvedPath);
-  });
-
-  // Find paths that are in the paths array but not in any existing row
-  const existingPaths = validRows.map(row => resolvePath(row[PathPropertyName], path?.path, (spacePath) => pathStates.get(spacePath)?.type == 'space'));
-  const missingPaths = paths.filter(f => !existingPaths.includes(f));
-
-  // Return existing rows (in their original order) plus new rows for missing paths
-  return [...validRows, ...missingPaths.map(f => ({[PathPropertyName]: f}))];
-
-}
+/** Preserve the database's ranked rows and resolve relative references only once per row. */
+export const mergeContextRows = (paths: string[], rows: DBRows, pathStates: Map<string, PathState>, space: PathState) => {
+  const members = new Set(paths);
+  const ordered = new Set<string>();
+  const merged: DBRows = [];
+  for (const row of rows) {
+    const path = resolvePath(row[PathPropertyName], space?.path, key => pathStates.get(key)?.type === 'space');
+    if (!members.has(path)) continue;
+    ordered.add(path);
+    merged.push(row);
+  }
+  for (const path of members) {
+    if (ordered.has(path)) continue;
+    ordered.add(path);
+    merged.push({[PathPropertyName]: path});
+  }
+  return {rows: merged, paths: [...ordered]};
+};
 export const linkContextRow = (
-  runContext: math.MathJsInstance,
+  getFormulaContext: () => math.MathJsInstance,
   paths: Map<string, PathState>,
   contextsMap: Map<string, ContextState>,
   spaceMap: IndexMap,
@@ -222,7 +228,10 @@ export const linkContextRow = (
     const config = flexValue.config;
     const type = flexValue.type;
     if (type == 'fileprop') {
-      value = runFormulaWithContext(runContext, paths, spaceMap, config?.value, properties, {..._row, ...p}, path);
+      const expression = config?.value;
+      value = typeof expression === "string" && expression.trim()
+        ? runFormulaWithContext(getFormulaContext(), paths, spaceMap, expression, properties, {..._row, ...p}, path)
+        : "";
     }
     if (type == 'aggregate') {
       const fieldValue = config;
@@ -277,15 +286,12 @@ export const linkContextRow = (
   }, {})
   const formulaFields = result.map(f => fields.find(g => g.name == f) as SpaceProperty).filter((f) => f && (f.type == "fileprop")).reduce((p, c) => {
     
-    const { value } = parseFieldValue(c.value, c.type);
-    return {...p, [c.name]: runFormulaWithContext(runContext, paths, spaceMap, value, properties, {..._row,
-    
-
-
-    ...relationFields,
-    ...aggregateFields,
-    ...flexFields, ...p}, path, true)};
-    
+    const {value} = parseFieldValue(c.value, c.type);
+    const evaluated = typeof value === "string" && value.trim()
+      ? runFormulaWithContext(getFormulaContext(), paths, spaceMap, value, properties,
+          {..._row, ...relationFields, ...aggregateFields, ...flexFields, ...p}, path, true)
+      : "";
+    return {...p, [c.name]: evaluated};
   }, {});
   return {
     ..._row,

@@ -1,9 +1,9 @@
-import * as math from "mathjs"
+import type * as math from "mathjs"
 import { IndexMap } from "shared/types/indexMap"
 import { DBRow, SpaceProperty } from "shared/types/mdb"
 import { PathState } from "shared/types/PathState"
 import { parseProperty } from "utils/parsers"
-import { createFormulaContext, evaluateInScope } from "./context"
+import { createFormulaContext, evaluateInScope, formulaMath } from "./context"
 
 
 export function compact<T>(arr: T[]): NonNullable<T>[] {
@@ -84,7 +84,7 @@ export function parseFormula(
 	propMap: SpaceProperty[]
 ): FormulaParserResult {
 	try {
-		const mathNode = math.parse(oldFormula)
+		const mathNode = formulaMath().parse(oldFormula)
 		const formulaNode = nodeToFormula(mathNode, propMap, [])
 		return formulaNode
 			? {

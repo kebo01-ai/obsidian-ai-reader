@@ -1,6 +1,7 @@
 import { App, MarkdownRenderChild, Modal, Notice, TFile, setIcon } from "obsidian";
 import type MakeMDPlugin from "../main";
 import { openWorkbenchTools } from "./workbench-tools";
+import { HomePulseSource } from "./home-pulse-source";
 import { HomeActivity } from "./home-activity";
 import { HomeStudio } from "./home-studio";
 import { Pin, readPins, updatePins } from "./home-pins";
@@ -184,6 +185,8 @@ class HomeControls extends MarkdownRenderChild {
 }
 
 export function registerHomeDashboard(plugin: MakeMDPlugin) {
+  let sourceIndex: HomePulseSource;
+  const pulse = () => sourceIndex ??= new HomePulseSource(plugin.app, plugin.manifest.id);
   plugin.registerMarkdownCodeBlockProcessor("ai-reader-home", (source, el, ctx) => {
     const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
     if (!(file instanceof TFile)) return;
@@ -201,10 +204,10 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
           await reader.activateView(file);
         } catch { new Notice("打开 AI 对话失败，请重试。"); }
       };
-      ctx.addChild(new HomeStudio(el, plugin.app, file, lines.join(" "), plugin.manifest.id,
+      ctx.addChild(new HomeStudio(el, plugin.app, file, lines.join(" "), pulse(),
         () => plugin.aiReader, selected => void open(selected), () => openWorkbenchTools(plugin)));
     } else if (mode === "pulse") {
-      ctx.addChild(new HomeActivity(el.createDiv("air-pulse-embed"), plugin.app, plugin.manifest.id, () => plugin.aiReader));
+      ctx.addChild(new HomeActivity(el.createDiv("air-pulse-embed"), plugin.app, pulse(), () => plugin.aiReader));
     } else if (source.trimStart().startsWith("<!-- ai-reader:pins -->")) {
       renderShortcuts(el, source, plugin.app, file);
     } else {

@@ -196,6 +196,11 @@ export class SpaceManager implements SpaceManagerInterface {
      public contextForSpace (path: string) {
          return this.adapterForPath(path).contextForSpace(path);
       }
+      public async readContextColumns(path: string) {
+        const adapter = this.adapterForPath(path);
+        if (adapter.readContextColumns) return adapter.readContextColumns(path);
+        return (await adapter.readTable(path, defaultContextSchemaID)).cols ?? [];
+      }
       public async tablesForSpace (path: string) {
          return this.adapterForPath(path).tablesForSpace(path);
       }  

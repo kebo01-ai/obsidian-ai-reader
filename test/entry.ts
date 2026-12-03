@@ -44,3 +44,8 @@ export { readPins, updatePins, validatePin } from "../src/ai-reader/home-pins";
 export { localEndpoint, probeMcp } from "../src/ai-reader/home-mcp";
 export { registerHomeDashboard } from "../src/ai-reader/home-dashboard";
 export { runHomePreviewChecks } from "./home-live-preview";
+export {parseAllMetadata, parseMetadata} from "../src/makemd/core/superstate/cacheParsers";
+export {parseAllContexts} from "../src/makemd/core/superstate/workers/indexer/impl";
+export {getMDBTable} from "../src/makemd/adapters/mdb/utils/mdb";
+
+export { HomePulseSource } from "../src/ai-reader/home-pulse-source";

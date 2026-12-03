@@ -1,6 +1,6 @@
 import { parseFlexValue } from "core/schemas/parseFieldValue";
 import { formatDate, parseDate } from "core/utils/date";
-import { median } from "mathjs";
+import { formulaMath } from "../../formula/context";
 import { SpaceProperty } from "shared/types/mdb";
 import { MakeMDSettings } from "shared/types/settings";
 import { uniq } from "shared/utils/array";
@@ -80,7 +80,7 @@ export const aggregateFnTypes: Record<string, AggregateFunctionType> = {
         type: "number",
         fn: (v) => {
             const filtered = v.map(f => parseFloat(f)).filter((f) => !isNaN(f));
-            return median(filtered)
+            return formulaMath().median(filtered)
         },
         valueType: "number",
     },

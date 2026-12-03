@@ -8,7 +8,7 @@
  * wikilink), then replaced with real elements afterwards. */
 import { App, Component, MarkdownRenderer } from "obsidian";
 import { Block } from "./types";
-import { locLabel } from "./source";
+import { indexBlocks, locLabel } from "./source";
 
 export interface RenderCtx {
   app: App;
@@ -47,11 +47,11 @@ export async function renderAssistant(container: HTMLElement, text: string, ctx:
   const { masked, tokens } = maskTokens(text);
 
   await MarkdownRenderer.render(ctx.app, masked, container, ctx.sourcePath, ctx.component);
-  swapPlaceholders(container, tokens, ctx);
+  if (tokens.length) swapPlaceholders(container, tokens, ctx);
 }
 
 function swapPlaceholders(root: HTMLElement, tokens: Token[], ctx: RenderCtx) {
-  const byId = new Map(ctx.blocks.map((b) => [b.id, b]));
+  const byId = indexBlocks(ctx.blocks);
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const targets: Text[] = [];

@@ -99,6 +99,7 @@ export const getMDBTable = async (
   adapter: MDBFileTypeAdapter,
   dbPath: string,
   table: string,
+  includeRows = true,
 ): Promise<SpaceTable> => {
 
   
@@ -125,12 +126,19 @@ export const getMDBTable = async (
     db.close();
     return null;
   }
-  if (!schema) return null;
+  if (!schema) {
+    db.close();
+    return null;
+  }
   
 
   const fields = (fieldsTables[0]?.rows as SpaceProperty[] ?? []).filter(
     (f) => f.name.length > 0
   );
+  if (!includeRows) {
+    db.close();
+    return {schema, cols: fields, rows: []};
+  }
   let dbTable;
   try {
       dbTable = dbResultsToDBTables(

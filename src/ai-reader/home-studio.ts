@@ -1,12 +1,13 @@
 import { App, MarkdownRenderChild, TFile, setIcon } from "obsidian";
 import type AIReaderPlugin from "./plugin";
+import type { HomePulseSource } from "./home-pulse-source";
 import { HomeActivity } from "./home-activity";
 import { WorkbenchFilePicker } from "./workbench-tools";
 import { mountReadingAtlas } from "./reading-atlas";
 
 export class HomeStudio extends MarkdownRenderChild {
   constructor(root: HTMLElement, private app: App, private home: TFile, private motto: string,
-    private pluginId: string, private getReader: () => AIReaderPlugin | undefined,
+    private pulse: HomePulseSource, private getReader: () => AIReaderPlugin | undefined,
     private openDocument: (file: TFile) => void, private openTools: () => void) { super(root); }
 
   onload() {
@@ -30,6 +31,6 @@ export class HomeStudio extends MarkdownRenderChild {
 
     const atlas = header.createDiv("air-studio-atlas");
     mountReadingAtlas(atlas, this.app, this.home, this);
-    this.addChild(new HomeActivity(panel.createDiv("air-studio-activity"), this.app, this.pluginId, this.getReader));
+    this.addChild(new HomeActivity(panel.createDiv("air-studio-activity"), this.app, this.pulse, this.getReader));
   }
 }
