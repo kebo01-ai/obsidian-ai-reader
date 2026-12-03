@@ -26,7 +26,7 @@ export function readPins(note: string) {
     if (!match) throw new Error("置顶区域含有其他 Markdown，请先在笔记中编辑该行");
     pins.push(validatePin(match[1].replace(/\\(.)/g,"$1"), match[2] || match[3]));
   }
-  return {offset, to, original, pins};
+  return {offset, to, original, pins, markerStart: from, markerEnd: to + end.length};
 }
 
 export function updatePins(note: string, original: string, pins: Pin[]) {

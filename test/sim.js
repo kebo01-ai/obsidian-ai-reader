@@ -15,7 +15,7 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
     entryPoints: [path.join(__dirname, "entry.ts")],
     bundle: true, format: "cjs", platform: "node",
     outfile: path.join(__dirname, "_bundle.cjs"), logLevel: "silent",
-    external: ["pdf-lib"],
+    external: ["pdf-lib", "@codemirror/state", "@codemirror/view"],
     plugins: [{
       name: "headless-worker",
       setup(build) {

@@ -40,3 +40,4 @@ export { legacyCacheKey } from "../src/persist";
 export { readPins, updatePins, validatePin } from "../src/ai-reader/home-pins";
 export { localEndpoint, probeMcp } from "../src/ai-reader/home-mcp";
 export { registerHomeDashboard } from "../src/ai-reader/home-dashboard";
+export { runHomePreviewChecks } from "./home-live-preview";

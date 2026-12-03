@@ -143,6 +143,7 @@ import { getParentPathFromString } from "utils/path";
 import { EditorPreferences, importEditorPreferences } from "./ai-reader/editor-preferences";
 import AIReaderPlugin from "./ai-reader/plugin";
 import { loadEditingToolbar } from "./ai-reader/editing-toolbar";
+import { homeLivePreview } from "./ai-reader/home-live-preview";
 import { registerHomeDashboard } from "./ai-reader/home-dashboard";
 import "./ai-reader/home-dashboard.css";
 import { openHomepage, registerHomepage } from "./ai-reader/homepage";
@@ -440,6 +441,7 @@ loadViews () {
   loadCommands() {
     registerHomepage(this);
     registerHomeDashboard(this);
+    this.registerEditorExtension(homeLivePreview);
     attachCommands(this)
   }
   loadContext() {

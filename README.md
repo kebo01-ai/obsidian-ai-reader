@@ -94,7 +94,7 @@ Existing `cardlink` blocks render directly. Use **粘贴为链接卡片** or **�
 
 Click the ribbon **house** or run **回到首页** to return to the vault homepage. AI Reader reuses an open tab when possible. By default it follows Obsidian’s specific startup file, falling back to `Home.md`. **将当前文件或空间设为首页** sets a workspace override for the shortcut. Choose the startup file in Obsidian’s **Files and links** settings.
 
-The [research homepage template](templates/research-home.md) stores pinned websites as ordinary Markdown links. **管理置顶网址** edits their labels, URLs and order. The `ai-reader-home` block checks a manually configured local Streamable HTTP MCP endpoint on opening or refresh. The status includes the check time. The gear saves the endpoint on this device. A successful handshake confirms that the MCP server responds. Agent access to vault notes depends on the server's own permissions and tools.
+The [research homepage template](templates/research-home.md) stores pinned websites as ordinary Markdown links. Reading View and Live Preview show the links as a grid. Use the pencil or move the cursor into the list to edit its Markdown. **管理置顶网址** edits their labels, URLs and order. The `ai-reader-home` block checks a manually configured local Streamable HTTP MCP endpoint on opening or refresh. The status includes the check time. The gear saves the endpoint on this device. A successful handshake confirms that the MCP server responds. Agent access to vault notes depends on the server's own permissions and tools.
 
 ## How it works
 

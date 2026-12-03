@@ -3,8 +3,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 
-module.exports = async ({readPins, updatePins, validatePin, localEndpoint, probeMcp, registerHomeDashboard, TFile}) => {
+module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin, localEndpoint, probeMcp, registerHomeDashboard, TFile}) => {
   const note = fs.readFileSync(path.join(__dirname,"../templates/research-home.md"),"utf8");
+  runHomePreviewChecks(note);
   const {pins, original} = readPins(note);
   assert.equal(pins.length,3);
   const replacement = [pins[2], validatePin("A [B] _(C)", "https://example.org/wiki/A_(B)")];

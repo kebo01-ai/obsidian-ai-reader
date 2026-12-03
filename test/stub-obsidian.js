@@ -2,6 +2,7 @@
  * plain Node for tests. Only members referenced at module-load time matter. */
 class Dummy {}
 module.exports = {
+  editorLivePreviewField: require("@codemirror/state").StateField.define({create: () => true, update: value => value}),
   Platform: {isMobile: false},
   requestUrl: async options => globalThis.fixtureRequestUrl?.(options) ?? { status: 200, text: "{}" },
   parseYaml: require("js-yaml").load,
