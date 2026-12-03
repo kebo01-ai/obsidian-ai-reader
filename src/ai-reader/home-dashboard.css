@@ -20,7 +20,7 @@
 .air-home-edit-pins { margin-block-start: 8px; opacity: 0; }
 .air-home-pin-preview:is(:hover, :focus-within) .air-home-edit-pins { opacity: 1; }
 @media (hover: none) { .air-home-edit-pins { opacity: 1; } }
-.air-homepage.markdown-preview-view .markdown-preview-sizer { max-width: 48rem; margin-inline: auto; }
+.air-homepage.markdown-preview-view .markdown-preview-sizer { max-width: 68rem; margin-inline: auto; }
 .air-homepage.markdown-preview-view h1 { color: var(--home-ink); font: 650 2.45em/1.22 var(--home-reading-face); margin-block: .65em .22em; overflow-wrap: break-word; }
 .air-homepage.markdown-preview-view h2 { font: 600 1.1em/1.4 var(--home-ui-face); margin-block: 1.9em .45em; }
 .air-homepage.markdown-preview-view .el-h1 + .el-p p { color: var(--home-muted); margin-block: 0 1.25em; }
@@ -47,3 +47,50 @@
 .air-home-edit-actions { display: flex; flex: none; }
 .air-home-endpoint input { display: block; width: 100%; margin-block: 6px; }
 :is(.air-home-controls,.air-homepage,.air-home-edit-row,.air-home-endpoint) :is(a,button,input):focus-visible { outline: 2px solid var(--home-focus); outline-offset: 2px; }
+
+/* The native callout is one layout block in both Markdown views. */
+.air-home-live, .markdown-source-view.air-homepage { --file-line-width: 68rem; }
+.callout[data-callout="air-workspace"] {
+  container-type: inline-size;
+  background: transparent; border: 0; box-shadow: none; padding: 0; margin-block: 1.5em;
+}
+.callout[data-callout="air-workspace"] > .callout-title { display: none; }
+.callout[data-callout="air-workspace"] > .callout-content {
+  display: grid; grid-template-columns: minmax(0, 2.5fr) minmax(12rem, 1fr);
+  align-items: start; gap: clamp(16px, 3cqi, 36px); padding: 0; background: transparent;
+}
+.callout:is([data-callout="air-shelf"], [data-callout="air-desk"]) {
+  min-width: 0; padding: 0; margin: 0; background: transparent; border: 0; box-shadow: none;
+}
+.callout:is([data-callout="air-shelf"], [data-callout="air-desk"]) > .callout-title {
+  color: var(--text-normal); font: 600 1.04em/1.4 var(--font-interface);
+  padding: 0 0 .6em; margin-block-end: .35em; border-bottom: 1px solid var(--background-modifier-border);
+}
+.callout:is([data-callout="air-shelf"], [data-callout="air-desk"]) > .callout-title .callout-icon { display: none; }
+.callout:is([data-callout="air-shelf"], [data-callout="air-desk"]) > .callout-content { padding: 0; overflow-x: auto; background: transparent; }
+.callout[data-callout="air-desk"] > .callout-content > p { margin: .35em 0; }
+.callout[data-callout="air-desk"] .callout-content p > a {
+  display: block; padding: .34em .45em; border-radius: 4px; color: var(--text-normal); text-decoration: none;
+}
+.callout[data-callout="air-desk"] .callout-content p > a:is(:hover,:focus-visible) { background-color: var(--background-modifier-hover); }
+.callout[data-callout="air-desk"] .air-home-service { margin-block-start: .8em; padding-block-start: .8em; }
+.callout[data-callout="air-desk"] .air-home-service strong { font-size: var(--font-ui-small); }
+.callout[data-callout="air-shelf"] .internal-embed { margin: 0; padding: 0; border: 0; }
+@container (max-width: 38rem) {
+  .callout[data-callout="air-workspace"] > .callout-content { grid-template-columns: minmax(0,1fr); }
+}
+.air-home-shortcuts, .air-home-extra-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35em .65em; }
+.air-home-shortcuts { font: var(--font-ui-small)/1.5 var(--font-interface); }
+.air-home-shortcuts a.external-link, .air-home-more > summary {
+  display: inline-flex; align-items: center; gap: .45em; padding: .3em .55em;
+  color: var(--text-normal); text-decoration: none; background: var(--background-secondary);
+  border-radius: 4px; max-width: 100%; overflow-wrap: anywhere;
+}
+.air-home-shortcuts a.external-link:hover, .air-home-more > summary:hover { background: var(--background-modifier-hover); }
+.air-home-shortcuts a svg { display: block; width: 14px; height: 14px; color: var(--text-muted); }
+.air-home-more > summary { cursor: pointer; color: var(--text-muted); }
+.air-home-more[open] { flex-basis: 100%; }
+.air-home-extra-links { margin-block: .45em; }
+.air-home-shortcuts :is(a,summary,button):focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+
+textarea.air-home-private { width: 100%; height: min(52vh, 28rem); resize: vertical; padding: .8em; font: var(--font-ui-small)/1.55 var(--font-monospace); }

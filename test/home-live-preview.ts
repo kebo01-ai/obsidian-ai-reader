@@ -9,7 +9,10 @@ export function runHomePreviewChecks(doc: string) {
     EditorState.allowMultipleSelections.of(true), mode.of(editorLivePreviewField), homeLivePreview,
   ]});
   const count = () => state.field(homeLivePreview).decorations.size;
-  assert.equal(count(), 1);
+  assert.equal(count(), 0, "native code block owns the new homepage");
+  doc = doc.replace(/^```ai-reader-home\n(<!-- ai-reader:pins -->[\s\S]*?<!-- \/ai-reader:pins -->)\n```/m, "$1");
+  state = state.update({changes: {from: 0, to: state.doc.length, insert: doc}}).state;
+  assert.equal(count(), 1, "older homepage uses the pin decoration");
   const pin = doc.indexOf("[Google]");
   state = state.update({selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(pin)])}).state;
   assert.equal(count(), 0);

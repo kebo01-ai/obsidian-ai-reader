@@ -58,5 +58,26 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
   }});
   processor("",{}, {sourcePath:file.path,addChild:c=>child=c});
   assert.ok(child);
+  const {document, HTMLElement} = require("linkedom").parseHTML("<html><body></body></html>");
+  function create(tag, opts = {}) {
+    const el = this.ownerDocument.createElement(tag);
+    if (typeof opts === "string") opts = {cls: opts};
+    if (opts.cls) el.className = opts.cls;
+    if (opts.text) el.textContent = opts.text;
+    for (const [k,v] of Object.entries(opts.attr || {})) el.setAttribute(k,v);
+    this.append(el);
+    return el;
+  }
+  Object.assign(HTMLElement.prototype, {createEl: create, empty() { this.replaceChildren(); },
+    createDiv(o) { return create.call(this, "div", o); }, createSpan(o) { return create.call(this, "span", o); }});
+  const shortcuts = document.createElement("div");
+  const many = Array.from({length: 7}, (_,i) => validatePin("Site "+i, "https://example.org/"+i));
+  const saved = updatePins(note, original, many);
+  const region = readPins(saved);
+  processor(saved.slice(region.markerStart,region.markerEnd), shortcuts, {sourcePath:file.path});
+  assert.equal(shortcuts.querySelectorAll("nav > a").length, 4);
+  assert.equal(shortcuts.querySelectorAll("details a").length, 3);
+  assert.ok(!shortcuts.querySelector("details").hasAttribute("open"));
+  assert.equal(shortcuts.querySelector("details a").getAttribute("href"), many[4].url);
   console.log("Homepage pins, concurrent edits, local MCP JSON/SSE handshakes, cleanup and cancellation OK");
 };

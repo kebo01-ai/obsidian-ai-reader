@@ -8,13 +8,21 @@ banner_y: 0.952
 
 言多必失
 
-## 置顶网址
-
+```ai-reader-home
 <!-- ai-reader:pins -->
 - [Google](<https://www.google.com/>)
 - [GitHub](<https://github.com/>)
 - [arXiv](<https://arxiv.org/>)
 <!-- /ai-reader:pins -->
-
-```ai-reader-home
 ```
+
+> [!air-workspace]
+> > [!air-shelf] 研究书架
+> > ![[Bases/工作台.base#最近更新]]
+>
+> > [!air-desk] 工作台
+> > [[Bases/工作台.base#图板|画布与手绘]]
+> >
+> > ```ai-reader-home
+> > desk
+> > ```

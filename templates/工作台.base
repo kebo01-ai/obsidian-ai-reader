@@ -1,0 +1,44 @@
+formulas:
+  research: 'file.ext == "md" && (file.name.startsWith("notes@") || ["reading-note", "paper", "paper-note", "model-note"].contains(note.type))'
+properties:
+  file.name:
+    displayName: 笔记
+  file.mtime:
+    displayName: 最近修改
+  note.status:
+    displayName: 状态
+views:
+  - type: table
+    name: 最近更新
+    filters: formula.research
+    order:
+      - file.name
+      - file.mtime
+    sort:
+      - property: file.mtime
+        direction: DESC
+    limit: 8
+  - type: table
+    name: 全部研究
+    filters: formula.research
+    order:
+      - file.name
+      - note.status
+      - file.tags
+    sort:
+      - property: file.mtime
+        direction: DESC
+  - type: cards
+    name: 图板
+    filters:
+      or:
+        - 'file.ext == "canvas"'
+        - 'file.ext == "excalidraw"'
+        - 'file.path.endsWith(".excalidraw.md")'
+        - 'file.hasProperty("excalidraw-plugin")'
+    order:
+      - file.name
+      - file.folder
+    sort:
+      - property: file.mtime
+        direction: DESC

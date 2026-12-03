@@ -1,5 +1,6 @@
 import { App, MarkdownRenderChild, Modal, Notice, Plugin, TFile, setIcon } from "obsidian";
 import { Pin, readPins, updatePins } from "./home-pins";
+import { openPrivateHome } from "./home-private";
 import { localEndpoint, probeMcp } from "./home-mcp";
 
 function iconButton(parent: HTMLElement, icon: string, label: string) {
@@ -58,6 +59,37 @@ class PinsModal extends Modal {
   }
 }
 
+function managePins(app: App, file: TFile) {
+  void app.vault.read(file).then(text => {
+    const {original, pins} = readPins(text);
+    new PinsModal(app, file, original, pins).open();
+  }).catch(error => new Notice(error.message));
+}
+
+function renderShortcuts(el: HTMLElement, source: string, app: App, file: TFile) {
+  el.empty();
+  const nav = el.createEl("nav", {cls: "air-home-shortcuts", attr: {"aria-label": "常用网址"}});
+  try {
+    const {pins} = readPins(source);
+    let overflow: HTMLElement;
+    pins.forEach(({label, url}, index) => {
+      if (index === 4) {
+        const more = nav.createEl("details", {cls: "air-home-more"});
+        more.createEl("summary", {text: "更多 (" + (pins.length - index) + ")"});
+        overflow = more.createDiv("air-home-extra-links");
+      }
+      const host = new URL(url).hostname;
+      const link = (overflow ?? nav).createEl("a", {cls: "external-link", attr: {href: url, target: "_blank", rel: "noopener noreferrer"}});
+      const icon = host === "github.com" ? "github" : host === "arxiv.org" ? "book-open" : host === "www.google.com" ? "search" : "link";
+      setIcon(link.createSpan(), icon);
+      link.createSpan({text: label});
+    });
+  } catch (error) {
+    nav.createSpan({text: error.message});
+  }
+  iconButton(nav, "sliders-horizontal", "管理置顶网址").onclick = () => managePins(app, file);
+}
+
 class EndpointModal extends Modal {
   constructor(app: App, private value: string, private apply: (value: string) => void) { super(app); }
 
@@ -82,7 +114,7 @@ class HomeControls extends MarkdownRenderChild {
   private controller?: AbortController;
   private lastStatus!: HTMLElement;
   private refresh!: HTMLButtonElement;
-  constructor(el: HTMLElement, private app: App, private file: TFile) { super(el); }
+  constructor(el: HTMLElement, private app: App, private file: TFile, private desk: boolean) { super(el); }
 
   private endpoint(value?: string): string {
     const key = "ai-reader:home-mcp-endpoint";
@@ -99,15 +131,17 @@ class HomeControls extends MarkdownRenderChild {
     const root = this.containerEl;
     root.empty();
     root.addClass("air-home-controls");
-    const manage = root.createEl("button",{cls:"air-home-manage"});
-    setIcon(manage.createSpan(),"sliders-horizontal");
-    manage.createSpan({text:"管理置顶网址"});
-    manage.onclick = async () => {
-      try {
-        const {original,pins} = readPins(await this.app.vault.read(this.file));
-        new PinsModal(this.app,this.file,original,pins).open();
-      } catch (e) { new Notice(e.message); }
-    };
+    if (this.desk) {
+      const privateFile = root.createEl("button", {cls: "air-home-manage"});
+      setIcon(privateFile.createSpan(), "key-round");
+      privateFile.createSpan({text: "密钥与配置"});
+      privateFile.onclick = () => { void openPrivateHome(this.app); };
+    } else {
+      const manage = root.createEl("button",{cls:"air-home-manage"});
+      setIcon(manage.createSpan(),"sliders-horizontal");
+      manage.createSpan({text:"管理置顶网址"});
+      manage.onclick = () => managePins(this.app, this.file);
+    }
     const panel = root.createDiv("air-home-service");
     const emblem = panel.createSpan("air-home-service-icon");
     setIcon(emblem,"plug");
@@ -145,8 +179,13 @@ class HomeControls extends MarkdownRenderChild {
 }
 
 export function registerHomeDashboard(plugin: Plugin) {
-  plugin.registerMarkdownCodeBlockProcessor("ai-reader-home", (_source, el, ctx) => {
+  plugin.registerMarkdownCodeBlockProcessor("ai-reader-home", (source, el, ctx) => {
     const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
-    if (file instanceof TFile) ctx.addChild(new HomeControls(el, plugin.app, file));
+    if (!(file instanceof TFile)) return;
+    if (source.trimStart().startsWith("<!-- ai-reader:pins -->")) {
+      renderShortcuts(el, source, plugin.app, file);
+    } else {
+      ctx.addChild(new HomeControls(el, plugin.app, file, source.trim() === "desk"));
+    }
   });
 }

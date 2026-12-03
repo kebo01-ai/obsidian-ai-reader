@@ -58,6 +58,9 @@ class PinLinks extends WidgetType {
 function pinRange(doc: Text) {
   try {
     const {markerStart: from, markerEnd: to, pins} = readPins(doc.toString());
+    const line = doc.lineAt(from);
+    // Obsidian already renders the fenced dashboard block in Live Preview.
+    if (line.number > 1 && doc.line(line.number - 1).text.trim() === "```ai-reader-home") return null;
     // Block decorations must start and end on line boundaries.
     if (doc.lineAt(from).from === from && doc.lineAt(to).to === to) {
       return {from, to, decoration: Decoration.replace({block: true, inclusive: false, widget: new PinLinks(pins)})};
