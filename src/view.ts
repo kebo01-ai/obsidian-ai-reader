@@ -3,7 +3,7 @@ import { Component, Menu, Modal, setIcon, ItemView, MarkdownView, Notice, reques
 import type AIReaderPlugin from "./ai-reader/plugin";
 import { Conversation } from "./ai-reader/conversations";
 import { ConversationPicker } from "./ai-reader/conversation-picker";
-import { captureEvidence, historyForModel, resolveEvidence } from "./ai-reader/citation-evidence";
+import { captureEvidence, historyForModel, resolveEvidence, verifyMarkdownBatch } from "./ai-reader/citation-evidence";
 import { StreamPreview } from "./ai-reader/stream-preview";
 import { watchComposerLayout } from "./ai-reader/composer-layout";
 import { AnnotationRun, AppliedAnnotation, Block, ChatMessage, CitationEvidence } from "./types";
@@ -652,7 +652,7 @@ export class AIReaderView extends ItemView {
     this.renderOwners.set(bubble, owner);
     try {
       await renderAssistant(bubble, text, {
-        app: this.app, component: owner, sourcePath: source?.path ?? "", blocks: blocks ?? [], references,
+        app: this.app, component: owner, sourcePath: source?.path ?? "", references,
         unresolvedLabel: evidence ? "原文待核对" : "缺少来源快照",
         unresolvedQuote: id => evidence?.anchors?.find(a => a.id === id)?.quote,
         onNavigate: go, onFig: b => void checked(b, verified => void this.explainFigure(verified)),
@@ -1095,11 +1095,7 @@ export class AIReaderView extends ItemView {
           const blocks = await this.ensureBlocks(source);
           if (this.sourceEpoch !== epoch) return;
           const references = resolveEvidence(run.evidence, blocks, source.pdfDigest);
-          let snapshot: Block[], checked: Map<number, Block>;
-          const verify = (current: Block[], id: number) => {
-            if (snapshot !== current) { snapshot = current; checked = resolveEvidence(run.evidence, current); }
-            return checked.get(id);
-          };
+          const verify = verifyMarkdownBatch(run.evidence);
           const items: ApplyItem[] = run.applied.map(a => {
             const block = references.get(a.blockId);
             if (!block) throw new Error("原文已变化，无法确认标注位置。");
@@ -1147,19 +1143,12 @@ export class AIReaderView extends ItemView {
       perBlock.set(id, cur);
     }
     const items: ApplyItem[] = [];
-    let previous: Block[], verified: Map<number, Block>;
-    const validate = (current: Block[], id: number) => {
-      if (current !== previous) {
-        verified = resolveEvidence(evidence, current);
-        previous = current;
-      }
-      return verified.get(id);
-    };
+    const verify = verifyMarkdownBatch(evidence);
     for (const [id, info] of perBlock) {
       const b = byId.get(id);
       if (!b) throw new Error("无法核对 B" + id + " 的原文，未应用本组标注。");
       items.push({ block: b, comment: info.comment, category: info.category,
-        verifyBlock: current => validate(current, id) });
+        verifyBlock: current => verify(current, id) });
     }
     return items.length ? (await this.applyAnnotations(source, items)).length : 0;
   }

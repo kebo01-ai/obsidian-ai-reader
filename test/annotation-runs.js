@@ -31,9 +31,21 @@ module.exports = async ({AIReaderView, Annotator, Conversations, parseMarkdownBl
   const fresh = () => { view.source=source; view.session=store.draft(source.path); return view.session; };
   const records = async item => (await store.messages(item)).at(-1);
   const button = () => bubble.children.find(c=>c.tag==="button");
+  const collectWrites = async () => {
+    const adapter = app.vault.adapter, write = adapter.write;
+    const writes = [];
+    adapter.write = async (path, data) => {
+      await write(path, data);
+      const run = JSON.parse(data).messages.at(-1).annotationRun;
+      writes.push([run.status, run.pagesRead, run.applied.length]);
+    };
+    try { await view.agentAnnotate(); } finally { adapter.write = write; }
+    return writes;
+  };
   let item = fresh();
-  reply = () => turn(read, mark, finish);
-  await view.agentAnnotate();
+  let steps = [turn(read, mark), turn(finish)];
+  reply = () => steps.shift();
+  assert.deepEqual(await collectWrites(), [["running", 0, 0], ["running", 1, 1], ["completed", 1, 1]]);
   let saved = await records(item);
   assert.equal(saved.annotationRun.status,"completed",saved.content);
   assert.equal(saved.annotationRun.sectionsRead,1);
@@ -75,6 +87,14 @@ module.exports = async ({AIReaderView, Annotator, Conversations, parseMarkdownBl
   assert.equal(saved.annotationRun.sectionsRead,0);
   assert.equal(saved.annotationRun.blocksRead,100);
   assert.equal(saved.annotationRun.blocksTotal,180);
+  // A read after the mark is durable even if the page ends partway through one long block.
+  note = original + "\n# Appendix\n\n$$\n" + "a + ".repeat(3000) + "b\n$$\n";
+  item = fresh();
+  steps = [turn(read, mark, ["read_section", {index: 1}]), turn(finish)];
+  reply = () => steps.shift();
+  assert.deepEqual(await collectWrites(), [
+    ["running", 0, 0], ["running", 1, 1], ["running", 2, 1], ["partial", 2, 1],
+  ]);
   note=original;
   item=fresh(); reply=()=>{throw Error("HTTP 429");};
   await view.agentAnnotate(); saved=await records(item);

@@ -59,7 +59,7 @@ export async function executeAnnotationRun(run: AnnotationRun, ctx: ToolCtx, llm
       stopReason = "模型未确认完成"; break;
     }
     llm.pushAssistantToolTurn(fmt, messages, reply);
-    const before = run.blocksRead + run.figuresRead;
+    let savedCoverage = run.pagesRead + run.figuresRead;
     const results = [];
     let reachedLimit = false;
     for (const call of reply.calls) {
@@ -90,6 +90,7 @@ export async function executeAnnotationRun(run: AnnotationRun, ctx: ToolCtx, llm
             else run.evidence = ref;
           }
           await options.checkpoint();
+          savedCoverage = run.pagesRead + run.figuresRead;
         }
       }
       run.sectionsRead = progress.sections.size;
@@ -101,7 +102,7 @@ export async function executeAnnotationRun(run: AnnotationRun, ctx: ToolCtx, llm
       if (result.finish) { finished = true; break; }
     }
     if (finished || reachedLimit || signal.aborted) break;
-    if (run.blocksRead + run.figuresRead !== before) await options.checkpoint();
+    if (run.pagesRead + run.figuresRead !== savedCoverage) await options.checkpoint();
     llm.pushToolResults(fmt, messages, results);
   }
   if (signal.aborted) return;

@@ -8,14 +8,13 @@
  * wikilink), then replaced with real elements afterwards. */
 import { App, Component, MarkdownRenderer } from "obsidian";
 import { Block } from "./types";
-import { figKind, indexBlocks, locLabel } from "./source";
+import { figKind, locLabel } from "./source";
 
 export interface RenderCtx {
   app: App;
   component: Component;
   sourcePath: string;
-  blocks: Block[];
-  references?: Map<number, Block>;
+  references: ReadonlyMap<number, Block>;
   unresolvedLabel?: string;
   unresolvedQuote?: (id: number) => string | undefined;
   onNavigate: (b: Block) => void;
@@ -55,7 +54,6 @@ export async function renderAssistant(container: HTMLElement, text: string, ctx:
 }
 
 function swapPlaceholders(root: HTMLElement, tokens: Token[], ctx: RenderCtx) {
-  const byId = ctx.references ?? indexBlocks(ctx.blocks);
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const targets: Text[] = [];
@@ -70,13 +68,13 @@ function swapPlaceholders(root: HTMLElement, tokens: Token[], ctx: RenderCtx) {
       if (i % 2 === 0) { if (parts[i]) frag.appendChild(doc.createTextNode(parts[i])); continue; }
       const tok = tokens[Number(parts[i])];
       if (!tok) continue;
-      appendToken(frag, tok, byId, ctx);
+      appendToken(frag, tok, ctx);
     }
     tn.parentNode && tn.parentNode.replaceChild(frag, tn);
   }
 }
 
-function appendToken(frag: DocumentFragment, tok: Token, byId: Map<number, Block>, ctx: RenderCtx) {
+function appendToken(frag: DocumentFragment, tok: Token, ctx: RenderCtx) {
   const doc = (frag as any).ownerDocument || document;
   const unresolved = (id: number) => {
     const span = doc.createElement("span");
@@ -89,7 +87,7 @@ function appendToken(frag: DocumentFragment, tok: Token, byId: Map<number, Block
   if (tok.kind === "cite") {
     for (const [i, id] of (tok.ids || []).entries()) {
       if (i) frag.appendChild(doc.createTextNode(" "));
-      const b = byId.get(id);
+      const b = ctx.references.get(id);
       if (!b) { unresolved(id); continue; }
       const badge = doc.createElement("a");
       badge.className = "air-ref";
@@ -103,7 +101,7 @@ function appendToken(frag: DocumentFragment, tok: Token, byId: Map<number, Block
     }
     return;
   }
-  const b = byId.get(tok.id as number);
+  const b = ctx.references.get(tok.id!);
   if (!b) { unresolved(tok.id!); return; }
   if (tok.dir === "fig") { frag.appendChild(makeFigButton(b, ctx, doc)); return; }
   frag.appendChild(makeApplyButton(b, tok.dir as "hl" | "note", tok.comment || "", ctx, doc));

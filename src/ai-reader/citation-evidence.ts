@@ -72,6 +72,19 @@ export function resolveEvidence(evidence?: CitationEvidence, blocks?: Block[], p
   return resolved;
 }
 
+// Each batch shares its lookups against the Markdown snapshot supplied by vault.process.
+export function verifyMarkdownBatch(evidence?: CitationEvidence) {
+  let snapshot: Block[] | undefined;
+  let references: Map<number, Block>;
+  return (blocks: Block[], id: number) => {
+    if (blocks !== snapshot) {
+      references = resolveEvidence(evidence, blocks);
+      snapshot = blocks;
+    }
+    return references.get(id);
+  };
+}
+
 // Old B numbers also appear in follow-up prompts. Only forward IDs that still
 // identify the same passage in the document snapshot used for this request.
 export function historyForModel(message: ChatMessage, blocks: Block[], digest?: string): ChatMessage {
