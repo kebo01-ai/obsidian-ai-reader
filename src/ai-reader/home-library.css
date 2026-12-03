@@ -1,0 +1,104 @@
+.air-homepage .callout[data-callout="air-workspace"] {
+  margin-block: 16px 24px;
+}
+.air-homepage .callout[data-callout="air-workspace"] > .callout-content {
+  grid-template-columns: minmax(0, 1.85fr) minmax(13rem, 1fr);
+  gap: 14px;
+}
+.air-homepage .callout:is([data-callout="air-shelf"], [data-callout="air-desk"]) {
+  padding: clamp(14px, 2.3cqi, 21px);
+  border: 1px solid var(--air-home-line, var(--background-modifier-border));
+  background: var(--air-home-surface, var(--background-primary));
+  border-radius: var(--air-home-radius, 16px);
+  box-shadow: var(--air-home-shadow, 0 2px 8px rgb(20 23 42 / 4%));
+}
+.air-homepage .callout:is([data-callout="air-shelf"], [data-callout="air-desk"]) > .callout-title {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  font: 600 15px/1.5 var(--font-interface);
+  color: var(--text-normal);
+}
+
+/* Keep the native Base viewport, row geometry, resizable columns and keyboard controls. */
+.air-homepage .callout[data-callout="air-shelf"] {
+  --table-border-color: var(--air-home-line, var(--background-modifier-border));
+  --bases-table-border-color: var(--table-border-color);
+  --bases-table-column-border-width: 0;
+  --bases-table-header-icon-display: none;
+  --bases-table-header-background: var(--background-secondary);
+  --bases-table-header-weight: 500;
+  --bases-table-font-size: var(--font-ui-small);
+  --bases-table-row-height: 32px;
+}
+.air-homepage .callout[data-callout="air-shelf"] .bases-view[data-view-type="table"] {
+  --bases-embed-border-width: 0;
+}
+.air-homepage .callout[data-callout="air-shelf"] .bases-toolbar-result-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.air-homepage .callout[data-callout="air-shelf"] .bases-table-cell .internal-link {
+  color: var(--text-normal);
+  text-decoration: none;
+}
+.air-homepage .callout[data-callout="air-shelf"] .bases-table-cell .internal-link:is(:hover, :focus-visible) {
+  color: var(--link-color-hover);
+  text-decoration: underline;
+}
+.air-homepage .callout[data-callout="air-shelf"] .bases-td[data-property="formula.updatedDay"] .bases-table-cell {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* User-authored wiki links keep their targets and native context menus. */
+.air-homepage .callout[data-callout="air-desk"] > .callout-content > p { margin: 0; }
+.air-homepage .callout[data-callout="air-desk"] .callout-content p > a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  font: 500 var(--font-ui-small)/1.5 var(--font-interface);
+  color: var(--text-normal);
+  text-decoration: none;
+}
+.air-homepage .callout[data-callout="air-desk"] .callout-content p > a::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 3px;
+  border: solid var(--text-faint);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.air-homepage .callout[data-callout="air-desk"] .air-home-controls {
+  margin-block-start: 9px;
+  padding: 9px 0 0;
+  border-top: 1px solid var(--air-home-line, var(--background-modifier-border));
+}
+.air-homepage .callout[data-callout="air-desk"] .air-home-service {
+  align-items: center;
+  gap: 4px;
+  margin-block-start: 8px;
+  padding: 4px 0;
+  border: 0;
+}
+.air-homepage .callout[data-callout="air-desk"] .air-home-service-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  margin: 0;
+  color: var(--text-muted);
+}
+.air-homepage .callout[data-callout="air-desk"] .air-home-service-icon svg { width: 14px; height: 14px; }
+.air-homepage .callout[data-callout="air-desk"] .air-home-service-state { font-size: var(--font-ui-smaller); }
+
+@container (max-width: 40rem) {
+  .air-homepage .callout[data-callout="air-workspace"] > .callout-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

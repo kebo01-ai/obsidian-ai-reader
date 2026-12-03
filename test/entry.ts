@@ -35,7 +35,8 @@ export { runFormulaNode, runFormulaWithContext } from "../src/makemd/core/utils/
 export { registerHomepage } from "../src/ai-reader/homepage";
 export { ToolbarSettingsStore } from "../src/ai-reader/toolbar-settings";
 
-export { Conversations } from "../src/ai-reader/conversations";
+export { Conversations, cachedConversationMetadata } from "../src/ai-reader/conversations";
+export { conversationActivity } from "../src/ai-reader/home-activity";
 export { legacyCacheKey } from "../src/persist";
 export { readPins, updatePins, validatePin } from "../src/ai-reader/home-pins";
 export { localEndpoint, probeMcp } from "../src/ai-reader/home-mcp";

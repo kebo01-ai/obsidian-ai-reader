@@ -1,6 +1,8 @@
-# AI Reader for Obsidian — unified workspace plugin
+# AI 工作台 for Obsidian
 
-AI Reader is a self-maintained, unified Obsidian plugin with the final plugin ID `ai-reader`. It combines the AI reading workflow with the Make.md workspace, Spaces, navigator, and structured views in one installation. A chat panel sits in the sidebar, grounded in the note (or PDF) you're reading — answers cite the source, and a click on any citation badge jumps back to that line.
+AI 工作台 combines a workspace plugin (stable ID `ai-reader`) with an independently selectable Obsidian theme. Open **工作台工具** from the ribbon or command palette to create a note, browse Spaces, pick a Base or drawing, or ask about the active document. **AI 对话** resumes your document-grounded conversations.
+
+Build with `npm run build`. Install both packages with `npm run deploy -- --with-theme --vault "/path/to/vault"`, or use `--theme-only` to install the theme independently. Select **AI 工作台** in Appearance → Themes. A regular plugin deploy leaves the theme selection to the vault.
 
 ## Unified workspace features
 
@@ -49,11 +51,11 @@ npm run deploy
 
 Deployment uses the single existing vault in Obsidian’s desktop registry. With multiple vaults, select one with `npm run deploy -- --vault "/path/to/vault"`. For a custom Obsidian configuration directory, pass the full plugin directory with `npm run deploy -- "/path/to/vault/.custom-config/plugins/ai-reader"`. The installer copies `main.js`, `styles.css`, and `manifest.json`.
 
-Enable **AI Reader** under Settings → Community plugins, or reload the plugin to use an updated build.
+Enable **AI 工作台** under Settings → Community plugins, or reload the plugin to use an updated build.
 
 ## Configure
 
-Settings → AI Reader:
+Settings → **AI 工作台** → **模型与对话**:
 
 | Field | Notes | Example |
 |---|---|---|
@@ -71,7 +73,7 @@ Use **Test connection** to check the setup.
 
 ## Usage
 
-1. The ribbon **bot** icon or **打开 AI Reader 面板** resumes your last conversation. To ask about a specific Markdown note or PDF, use its file menu or run **问这篇文档**.
+1. The ribbon **bot** icon or **打开 AI 对话面板** resumes your last conversation. To ask about a specific Markdown note or PDF, use its file menu or run **问这篇文档**.
 2. Choose a starter question or type your own. Enter sends and Shift+Enter inserts a line break. Click a citation to select its passage.
 3. Click **应用划线 / 应用批注** to write a highlight into the note or PDF.
 4. Select text → popup / right-click for **问 AI / 解释 / 翻译**.
@@ -94,7 +96,7 @@ Existing `cardlink` blocks render directly. Use **粘贴为链接卡片** or **�
 
 Click the ribbon **house** or run **回到首页** to return to the vault homepage. AI Reader reuses an open tab when possible. By default it follows Obsidian’s specific startup file, falling back to `Home.md`. **将当前文件或空间设为首页** sets a workspace override for the shortcut. Choose the startup file in Obsidian’s **Files and links** settings.
 
-The [research homepage template](templates/research-home.md) opens with document selection and conversation history above a native Base. The `studio` block accepts a one-line personal motto. Its contour artwork is drawn locally once per mount. Copy [工作台.base](templates/工作台.base) to `Bases/工作台.base` in your vault. The shelf shows eight recently modified research notes and includes views for the full collection and drawings. The workspace column stacks below the shelf in narrow panes. The shortcut bar keeps four links visible, with the remainder under **更多**. **管理置顶网址** edits their labels, URLs and order. The `ai-reader-home` block checks a manually configured local Streamable HTTP MCP endpoint on opening or refresh. The status includes the check time. The gear saves the endpoint on this device. A successful handshake confirms that the MCP server responds. Agent access to vault notes depends on the server's own permissions and tools.
+The [research homepage template](templates/research-home.md) opens with document selection and conversation history above a native Base. The `studio` block accepts a one-line personal motto. It shows recent documents and a 14-day overview grouped by each saved conversation’s last update. Select the recent conversation to resume it. Copy [工作台.base](templates/工作台.base) to `Bases/工作台.base` in your vault. The shelf shows eight recently modified research notes and includes views for the full collection and drawings. The workspace column stacks below the shelf in narrow panes. The shortcut bar keeps four links visible, with the remainder under **更多**. **管理置顶网址** edits their labels, URLs and order. The `ai-reader-home` block checks a manually configured local Streamable HTTP MCP endpoint on opening or refresh. The status includes the check time. The gear saves the endpoint on this device. A successful handshake confirms that the MCP server responds. Agent access to vault notes depends on the server's own permissions and tools.
 
 ## How it works
 
@@ -124,4 +126,4 @@ The editor command **插入表情** inserts Unicode. The optional Twitter Emoji 
 
 ### Editing Toolbar
 
-AI Reader hosts the editable toolbar from [Editing Toolbar 4.1.14](https://github.com/PKM-er/obsidian-editing-toolbar/tree/5fdb0fe04e646a2eb18e7e065fe4273f5715aca7). Its locally maintained sources and MPL-2.0 license are in `vendor/editing-toolbar/`. Open **AI Reader · 编辑工具栏** in Settings to change buttons, positions, or shortcuts. Existing `editing-toolbar:…` command IDs and the toolbar's provider settings remain compatible. The first load imports the standalone plugin's data when the host has no `editing-toolbar.json`. An enabled standalone copy takes precedence until the next AI Reader load after disabling it.
+AI Reader hosts the editable toolbar from [Editing Toolbar 4.1.14](https://github.com/PKM-er/obsidian-editing-toolbar/tree/5fdb0fe04e646a2eb18e7e065fe4273f5715aca7). Its locally maintained sources and MPL-2.0 license are in `vendor/editing-toolbar/`. Open **AI 工作台 · 编辑工具栏** in Settings to change buttons, positions, or shortcuts. Existing `editing-toolbar:…` command IDs and the toolbar's provider settings remain compatible. The first load imports the standalone plugin's data when the host has no `editing-toolbar.json`. An enabled standalone copy takes precedence until the next AI Reader load after disabling it.

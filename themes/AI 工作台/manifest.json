@@ -1,0 +1,8 @@
+{
+  "name": "AI 工作台",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "author": "kebo-ai",
+  "authorUrl": "https://github.com/kebo01-ai",
+  "modes": ["light", "dark"]
+}

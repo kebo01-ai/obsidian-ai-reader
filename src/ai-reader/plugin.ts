@@ -72,10 +72,10 @@ export default class AIReaderPlugin {
     this.host.registerEvent(this.app.vault.on("modify", file => {
       if (file instanceof TFile && file.extension === "md") this.markdownBlocks.invalidate(file);
     }));
-    this.host.addRibbonIcon("bot", "AI Reader", () => this.activateView());
+    this.host.addRibbonIcon("bot", "AI 对话", () => this.activateView());
     this.host.addSettingTab(new AIReaderSettingTab(this.app, this));
 
-    this.host.addCommand({ id: "open-panel", name: "打开 AI Reader 面板", callback: () => this.activateView() });
+    this.host.addCommand({ id: "open-panel", name: "打开 AI 对话面板", callback: () => this.activateView() });
     const documentCommand = (id: string, name: string, run?: (view: AIReaderView) => void) => {
       this.host.addCommand({id, name, checkCallback: checking => {
         const file = this.app.workspace.getActiveFile();
@@ -118,10 +118,18 @@ export default class AIReaderPlugin {
   async openHistory() {
     const store = this.conversations;
     await store.ready();
-    new ConversationPicker(this.app, store.recent(), undefined, store.lastId, async item => {
-      try { await (await this.activateView())?.showSession(item); }
-      catch { new Notice("无法打开这段对话"); }
-    }).open();
+    new ConversationPicker(this.app, store.recent(), undefined, store.lastId,
+      item => { void this.openStoredConversation(item.id); }).open();
+  }
+
+  async openStoredConversation(id: string) {
+    try {
+      const store = this.conversations;
+      await store.ready();
+      const item = store.items.get(id);
+      if (!item) { new Notice("找不到这段对话，请从对话历史重新选择。"); return; }
+      await (await this.activateView())?.showSession(item);
+    } catch { new Notice("无法打开这段对话"); }
   }
 
   async activateView(file?: TFile): Promise<AIReaderView | null> {

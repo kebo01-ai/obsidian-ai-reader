@@ -80,3 +80,20 @@ test("explicit plugin directory supports a custom vault configuration", t => {
   assert.notEqual(f.run(dest).status, 0);
   assert.equal(readFileSync(join(dest, "main.js"), "utf8"), "built code");
 });
+
+test("theme installs independently and coexists with plugin updates and vault appearance", t => {
+  const f = fixture(t);
+  const source = join(f.root, "themes", "AI 工作台");
+  mkdirSync(source, {recursive: true});
+  writeFileSync(join(source, "theme.css"), "body{}");
+  writeFileSync(join(source, "manifest.json"), JSON.stringify({name: "AI 工作台"}));
+  const vault = f.vault("theme");
+  const config = join(vault, ".obsidian"), appearance = join(config, "appearance.json");
+  writeFileSync(appearance, '{"cssTheme":"previous"}');
+  assert.equal(f.run("--theme-only", "--vault", vault).status, 0);
+  assert.equal(existsSync(pluginDir(vault)), false);
+  assert.equal(readFileSync(join(config, "themes", "AI 工作台", "theme.css"), "utf8"), "body{}");
+  assert.equal(f.run("--vault", vault, "--with-theme").status, 0);
+  assert.equal(existsSync(join(pluginDir(vault), "main.js")), true);
+  assert.equal(readFileSync(appearance, "utf8"), '{"cssTheme":"previous"}');
+});

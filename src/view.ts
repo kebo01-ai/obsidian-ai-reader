@@ -42,7 +42,7 @@ const FOLLOWUPS: [string, string][] = [
 
 export class AIReaderView extends ItemView {
   private statusEl!: HTMLElement;
-  private sourceEl!: HTMLElement;
+  private sourceEl!: HTMLButtonElement;
   private titleText!: HTMLElement;
   private session?: Conversation;
   private selection = 0;
@@ -81,7 +81,7 @@ export class AIReaderView extends ItemView {
   constructor(leaf: WorkspaceLeaf, private plugin: AIReaderPlugin) { super(leaf); }
 
   getViewType() { return VIEW_TYPE; }
-  getDisplayText() { return "AI Reader"; }
+  getDisplayText() { return "AI 对话"; }
   getIcon() { return "bot"; }
 
   async onOpen() {
@@ -167,7 +167,7 @@ export class AIReaderView extends ItemView {
         if (source && source === this.source) this.confirmClear(source);
       }));
       menu.addSeparator();
-      menu.addItem(i => i.setTitle("AI Reader 设置").setIcon("settings").onClick(() => this.openSettings()));
+      menu.addItem(i => i.setTitle("对话设置").setIcon("settings").onClick(() => this.openSettings()));
       this.showMenu(menu, more);
     };
 
@@ -189,11 +189,20 @@ export class AIReaderView extends ItemView {
     this.statusEl = dock.createDiv("air-status");
     this.statusEl.setAttr("role", "status");
     const composer = dock.createDiv("air-composer");
-    this.sourceEl = composer.createDiv("air-source");
+    this.sourceEl = composer.createEl("button", {cls: "air-source", attr: {type: "button"}});
+    this.sourceEl.disabled = true;
+    this.sourceEl.onclick = async () => {
+      if (!this.source) return;
+      try {
+        const leaf = await this.revealSourceFile(this.source);
+        this.app.workspace.setActiveLeaf(leaf, {focus: true});
+      } catch { new Notice("打开原文失败，请检查文档是否仍在库中。"); }
+    };
     this.sourceIcon = this.sourceEl.createSpan("air-source-icon");
-    const heading = this.sourceEl.createDiv("air-source-heading");
-    this.sourceNameEl = heading.createDiv("air-source-name");
-    this.sourceMetaEl = heading.createDiv("air-source-meta");
+    const heading = this.sourceEl.createSpan("air-source-heading");
+    this.sourceNameEl = heading.createSpan("air-source-name");
+    this.sourceMetaEl = heading.createSpan("air-source-meta");
+    setIcon(this.sourceEl.createSpan("air-source-open"), "arrow-up-right");
 
     this.quoteEl = composer.createDiv("air-quote");
     this.quoteText = this.quoteEl.createSpan();
@@ -331,7 +340,9 @@ export class AIReaderView extends ItemView {
   }
   private updateSourceHeader(source: SourceDoc | null, state?: string) {
     setIcon(this.sourceIcon, source?.kind === "pdf" ? "file-text" : "book-open");
-    this.sourceEl.title = source?.path || "";
+    this.sourceEl.disabled = !source;
+    this.sourceEl.title = source ? "打开原文 · " + source.path : "";
+    this.sourceEl.setAttr("aria-label", source ? "打开原文：" + source.path : "原文不可用");
     if (!source) {
       this.sourceNameEl.setText(this.session?.path || "未打开文档");
       this.sourceMetaEl.setText(this.session ? "原文未找到" : "");
@@ -556,7 +567,9 @@ export class AIReaderView extends ItemView {
 
   private appendAssistant(parent = this.msgsEl): {msg: HTMLElement; bubble: HTMLElement} {
     const msg = parent.createDiv("air-msg air-msg-assistant");
-    msg.createSpan({cls: "air-byline", text: "AI Reader"});
+    const byline = msg.createDiv("air-byline");
+    setIcon(byline.createSpan({cls: "air-reader-mark", attr: {"aria-hidden": "true"}}), "book-open-text");
+    byline.createSpan({text: "知识助手"});
     const bubble = msg.createDiv("air-bubble");
     if (parent === this.msgsEl) this.scrollLatest();
     return {msg, bubble};
@@ -1011,6 +1024,19 @@ export class AIReaderView extends ItemView {
   }
 
   // ------------------------------------------------- navigation & previews
+  private async revealSourceFile(source: SourceDoc) {
+    const { workspace } = this.app;
+    const existing = workspace.getLeavesOfType(source.kind === "pdf" ? "pdf" : "markdown")
+      .find(leaf => (leaf.view as MarkdownView).file === source.file);
+    if (existing) {
+      await workspace.revealLeaf(existing);
+      return existing;
+    }
+    const leaf = workspace.getLeaf("tab");
+    await leaf.openFile(source.file);
+    return leaf;
+  }
+
   async navigateTo(block: Block) {
     if (!this.source) return;
     const source = this.source;
@@ -1026,10 +1052,7 @@ export class AIReaderView extends ItemView {
       }
       return;
     }
-    const existing = this.app.workspace.getLeavesOfType("markdown").find(l => (l.view as MarkdownView).file === source.file);
-    const leaf = existing ?? this.app.workspace.getLeaf("tab");
-    if (existing) await this.app.workspace.revealLeaf(leaf);
-    else await leaf.openFile(source.file);
+    const leaf = await this.revealSourceFile(source);
     if (this.source !== source) return;
     const view = leaf.view as MarkdownView;
     const editor = view && view.editor;

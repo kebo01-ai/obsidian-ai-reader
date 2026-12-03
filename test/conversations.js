@@ -15,9 +15,19 @@ function appFixture(files = []) {
     loadLocalStorage: k => state.get(k), saveLocalStorage: (k, v) => state.set(k, structuredClone(v))};
 }
 exports.appFixture = appFixture;
-exports.run = async ({Conversations, legacyCacheKey}) => {
+exports.run = async ({Conversations, cachedConversationMetadata, conversationActivity, legacyCacheKey}) => {
   const source = {path: "Library/论文 A.md"};
   const app = appFixture([source]), a = app.vault.adapter;
+  // The homepage only reads cached headers, even before the plugin initializes.
+  assert.equal(cachedConversationMetadata(app, "ai-reader"), undefined);
+  const now = new Date(2026, 10, 2, 9);
+  const dates = [[19, 23], [20, 0], [31, 0], [31, 23]];
+  const records = dates.map(([date,hour],i) => ({id: String(i), path: source.path, title: "Topic", updated: +new Date(2026,9,date,hour)}));
+  const {counts, latest, total} = conversationActivity(records, now);
+  assert.equal(total, 3);
+  assert.equal(counts[0], 1);
+  assert.equal(counts[11], 2);
+  assert.equal(latest.id, "3");
   const plugin = ".obsidian/plugins/ai-reader", cache = plugin + "/cache";
   await a.mkdir(cache);
   const old = cache + "/" + legacyCacheKey(source.path) + "-chat.json";
@@ -39,6 +49,9 @@ exports.run = async ({Conversations, legacyCacheKey}) => {
   assert.equal(item.path, "Papers/论文 A.md");
   const w1 = store.save(item, messages), w2 = store.save(item, []);
   await Promise.all([w1, w2]);
+  const cached = cachedConversationMetadata(app, "ai-reader");
+  assert.equal(cached.length, 3);
+  assert.ok(cached.every(header => !("messages" in header)));
   const reopened = new Conversations(app, "ai-reader");
   await reopened.ready();
   assert.equal(reopened.lastId, item.id);

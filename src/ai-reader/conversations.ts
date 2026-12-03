@@ -14,6 +14,37 @@ interface RecordOnDisk extends Conversation {
   messages: ChatMessage[];
 }
 
+export const CONVERSATION_CATALOG_CHANGED = "ai-reader:catalog-changed";
+
+function catalogState(app: App, pluginId: string, value?: object) {
+  const key = pluginId + ":conversations-v1";
+  if (app.loadLocalStorage && app.saveLocalStorage) {
+    if (value) app.saveLocalStorage(key, value);
+    else return app.loadLocalStorage(key);
+  } else {
+    const dir = app.vault.configDir + "/plugins/" + pluginId + "/conversations";
+    const fallback = key + ":" + app.vault.adapter.getResourcePath(dir);
+    if (value) localStorage.setItem(fallback, JSON.stringify(value));
+    else return JSON.parse(localStorage.getItem(fallback) || "null");
+  }
+}
+
+// The homepage can render the last known catalog before the reader opens any files.
+export function cachedConversationMetadata(app: App, pluginId: string): Conversation[] | undefined {
+  try {
+    const cache = catalogState(app, pluginId)?.cache;
+    if (!cache || typeof cache !== "object" || Array.isArray(cache)) return undefined;
+    const items: Conversation[] = [];
+    for (const [id, entry] of Object.entries(cache)) {
+      const item = (entry as {item?: Conversation})?.item;
+      if (item?.id !== id || typeof item.title !== "string" ||
+          typeof item.path !== "string" || !Number.isFinite(item.updated)) return undefined;
+      items.push(item);
+    }
+    return items;
+  } catch { return undefined; }
+}
+
 function titleFor(messages: ChatMessage[]) {
   const question = String(messages.find(m => m.role === "user")?.content || "");
   // The composer puts the user's own question after the quoted passage.
@@ -25,7 +56,6 @@ function titleFor(messages: ChatMessage[]) {
 export class Conversations {
   readonly items = new Map<string, Conversation>();
   private readonly dir: string;
-  private readonly stateKey: string;
   private cache: Record<string, {mtime: number; size: number; item: Conversation}> = {};
   private queue: Promise<unknown> = Promise.resolve();
   private opening?: Promise<void>;
@@ -33,22 +63,10 @@ export class Conversations {
 
   constructor(private app: App, private pluginId: string) {
     this.dir = app.vault.configDir + "/plugins/" + pluginId + "/conversations";
-    this.stateKey = pluginId + ":conversations-v1";
-  }
-
-  private localState(value?: object) {
-    if (this.app.loadLocalStorage && this.app.saveLocalStorage) {
-      if (value) this.app.saveLocalStorage(this.stateKey, value);
-      else return this.app.loadLocalStorage(this.stateKey);
-    } else {
-      const key = this.stateKey + ":" + this.app.vault.adapter.getResourcePath(this.dir);
-      if (value) localStorage.setItem(key, JSON.stringify(value));
-      else return JSON.parse(localStorage.getItem(key) || "null");
-    }
   }
 
   private saveState() {
-    try { this.localState({lastId: this.lastId, cache: this.cache}); }
+    try { catalogState(this.app, this.pluginId, {lastId: this.lastId, cache: this.cache}); }
     catch (err) { console.warn("AI Reader: local history index unavailable", err); }
   }
 
@@ -72,7 +90,7 @@ export class Conversations {
   private async initialize() {
     const a = this.app.vault.adapter;
     let state;
-    try { state = this.localState(); } catch { /* The catalog can be rebuilt. */ }
+    try { state = catalogState(this.app, this.pluginId); } catch { /* The catalog can be rebuilt. */ }
     this.lastId = state?.lastId || "";
     this.cache = {};
     if (!(await a.exists(this.dir))) await a.mkdir(this.dir);
@@ -90,13 +108,18 @@ export class Conversations {
       } catch (e) { this.report(file, e); }
     }
     await this.importLegacy();
+    this.catalogChanged();
+  }
+
+  private catalogChanged() {
     this.saveState();
+    this.app.workspace?.trigger(CONVERSATION_CATALOG_CHANGED, this.items);
   }
 
   private metadata({id, path, title, updated}: Conversation) { return {id, path, title, updated}; }
   private report(path: string, error: unknown) {
     console.error("AI Reader: conversation file", path, error);
-    new Notice("AI Reader 无法读取对话：" + path.split("/").pop());
+    new Notice("无法读取对话：" + path.split("/").pop());
   }
 
   private async importLegacy() {
@@ -160,7 +183,7 @@ export class Conversations {
       item.title = titleFor(snapshot);
       item.updated = Date.now();
       await this.write(item, snapshot);
-      this.saveState();
+      this.catalogChanged();
     });
   }
 
@@ -176,7 +199,7 @@ export class Conversations {
         Object.assign(item, next);
         this.items.set(item.id, item);
       }
-      this.saveState();
+      this.catalogChanged();
     });
   }
 }

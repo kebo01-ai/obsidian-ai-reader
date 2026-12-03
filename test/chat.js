@@ -90,6 +90,15 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
       else delete win.getComputedStyle;
     }
     assert.equal(el(".air-source-name").textContent, "Alpha");
+    const sourceLeaf = {view: {file: a}};
+    let revealedLeaf, focusedLeaf;
+    view.app.workspace.getLeavesOfType = type => type === "markdown" ? [sourceLeaf] : [];
+    view.app.workspace.revealLeaf = async leaf => { revealedLeaf = leaf; };
+    view.app.workspace.setActiveLeaf = (leaf, opts) => { if (opts.focus) focusedLeaf = leaf; };
+    await el("button.air-source").onclick();
+    assert.equal(revealedLeaf, sourceLeaf, "the source chip returns to the existing document tab");
+    assert.equal(focusedLeaf, sourceLeaf, "document commands act on the source after it is revealed");
+    assert.equal(view.activePath(), a.path);
     assert.equal(view.contentEl.querySelectorAll(".air-starter").length, 3);
     assert.ok(el(".air-send").disabled);
     type("为什么");

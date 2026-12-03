@@ -1,6 +1,7 @@
 import { App, MarkdownRenderChild, Modal, Notice, TFile, setIcon } from "obsidian";
 import type MakeMDPlugin from "../main";
-import { renderHomeStudio } from "./home-studio";
+import { openWorkbenchTools } from "./workbench-tools";
+import { HomeStudio } from "./home-studio";
 import { Pin, readPins, updatePins } from "./home-pins";
 import { openPrivateHome } from "./home-private";
 import { localEndpoint, probeMcp } from "./home-mcp";
@@ -71,6 +72,7 @@ function managePins(app: App, file: TFile) {
 function renderShortcuts(el: HTMLElement, source: string, app: App, file: TFile) {
   el.empty();
   const nav = el.createEl("nav", {cls: "air-home-shortcuts", attr: {"aria-label": "常用网址"}});
+  nav.createSpan({cls: "air-shortcuts-label", text: "常用网址"});
   try {
     const {pins} = readPins(source);
     let overflow: HTMLElement;
@@ -186,20 +188,20 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
     if (!(file instanceof TFile)) return;
     const [mode, ...lines] = source.trim().split(/\r?\n/);
     if (mode === "studio") {
-      const open = async (file?: TFile) => {
+      const open = async (file: TFile) => {
         try {
           const reader = plugin.aiReader;
-          if (!reader?.conversations) { new Notice("AI Reader 正在加载，请稍后再试。"); return; }
-          if (!file) { await reader.openHistory(); return; }
+          if (!reader?.conversations) { new Notice("AI 对话正在加载，请稍后再试。"); return; }
           const workspace = plugin.app.workspace;
           const existing = workspace.getLeavesOfType(file.extension === "pdf" ? "pdf" : "markdown")
             .find(leaf => leaf.getViewState().state?.file === file.path);
           if (existing) await workspace.revealLeaf(existing);
           else await workspace.getLeaf("tab").openFile(file);
           await reader.activateView(file);
-        } catch { new Notice("打开 AI Reader 失败，请重试。"); }
+        } catch { new Notice("打开 AI 对话失败，请重试。"); }
       };
-      renderHomeStudio(el, plugin.app, file, lines.join(" "), selected => void open(selected), () => void open());
+      ctx.addChild(new HomeStudio(el, plugin.app, file, lines.join(" "), plugin.manifest.id,
+        () => plugin.aiReader, selected => void open(selected), () => openWorkbenchTools(plugin)));
     } else if (source.trimStart().startsWith("<!-- ai-reader:pins -->")) {
       renderShortcuts(el, source, plugin.app, file);
     } else {

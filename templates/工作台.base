@@ -19,7 +19,8 @@ views:
       - formula.readingLink
       - formula.updatedDay
     columnSize:
-      formula.updatedDay: 110
+      formula.readingLink: 218
+      formula.updatedDay: 102
     sort:
       - property: file.mtime
         direction: DESC

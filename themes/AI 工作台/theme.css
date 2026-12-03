@@ -1,0 +1,133 @@
+/* AI 工作台 — quiet surfaces and clear interaction states for an Obsidian vault. */
+body.theme-light {
+  --background-primary: #ffffff;
+  --background-primary-alt: #f8f8fb;
+  --background-secondary: #f1f2f6;
+  --background-secondary-alt: #e9ebf1;
+  --background-modifier-border: #dfe1e8;
+  --background-modifier-border-hover: #c6cad5;
+  --background-modifier-hover: rgb(85 88 110 / 8%);
+  --text-normal: #282a34;
+  --text-muted: #606475;
+  --text-faint: #6b6f7d;
+  --awb-card-shadow: 0 1px 2px rgb(31 35 53 / 4%), 0 5px 14px rgb(31 35 53 / 4%);
+  --awb-overlay-shadow: 0 12px 48px rgb(31 35 53 / 15%);
+}
+body.theme-dark {
+  --background-primary: #21232b;
+  --background-primary-alt: #272a33;
+  --background-secondary: #191b22;
+  --background-secondary-alt: #14161b;
+  --background-modifier-border: #373a45;
+  --background-modifier-border-hover: #4b5060;
+  --background-modifier-hover: rgb(198 203 223 / 8%);
+  --text-normal: #e9eaf1;
+  --text-muted: #b1b4c3;
+  --text-faint: #979bab;
+  --awb-card-shadow: 0 2px 9px rgb(0 0 0 / 16%);
+  --awb-overlay-shadow: 0 14px 48px rgb(0 0 0 / 32%);
+}
+body {
+  --awb-selection: color-mix(in srgb, var(--interactive-accent) 11%, var(--background-secondary));
+  --divider-color: var(--background-modifier-border);
+  --ribbon-background: var(--background-secondary);
+  --ribbon-background-collapsed: var(--background-secondary);
+  --status-bar-background: var(--background-secondary);
+  --status-bar-text-color: var(--text-muted);
+  --status-bar-border-color: var(--background-modifier-border);
+  --modal-background: var(--background-primary);
+  --modal-sidebar-background: var(--background-secondary);
+  --modal-border-color: var(--background-modifier-border);
+  --modal-radius: 14px;
+  --modal-shadow: var(--awb-overlay-shadow);
+  --menu-background: var(--background-primary);
+  --menu-border-color: var(--background-modifier-border);
+  --menu-radius: 10px;
+  --menu-shadow: var(--awb-overlay-shadow);
+  --prompt-background: var(--background-primary);
+  --prompt-border-color: var(--background-modifier-border);
+  --settings-background: var(--background-primary-alt);
+  --setting-items-background: var(--background-primary);
+  --setting-items-radius: 12px;
+  --setting-items-border-width: 1px;
+  --setting-items-border-color: var(--background-modifier-border);
+  --setting-items-divider-color: var(--background-modifier-border);
+  --setting-group-heading-color: var(--text-muted);
+  --setting-group-heading-weight: 600;
+  --input-radius: 7px;
+  --input-focus-border-color: var(--interactive-accent);
+  --bases-cards-radius: 12px;
+  --bases-cards-background: var(--background-primary);
+  --bases-cards-shadow: var(--awb-card-shadow);
+  --table-header-background: var(--background-primary-alt);
+  --table-header-color: var(--text-muted);
+  --table-header-weight: 600;
+  --callout-radius: 10px;
+}
+body:not(.is-mobile) .workspace-ribbon .side-dock-ribbon-action {
+  border-radius: 7px;
+}
+body:not(.is-mobile) .workspace-ribbon .side-dock-ribbon-action:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+body:not(.is-mobile) .vertical-tab-nav-item.is-active,
+body:not(.is-mobile) .prompt .suggestion-item.is-selected {
+  color: var(--text-normal);
+  background-color: var(--awb-selection);
+  border-radius: 6px;
+}
+
+body:not(.is-mobile) .mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-header-container {
+  --tab-container-background: color-mix(in srgb, var(--background-secondary) 76%, var(--background-primary));
+  --tab-background-active: transparent;
+  --tab-outline-width: 0px;
+  --tab-curve: 0px;
+  --tab-divider-color: transparent;
+  --tab-inner-background-active: var(--background-primary);
+  --tab-inner-border-width: 1px;
+  --tab-inner-border-color-active: var(--background-modifier-border);
+  --tab-inner-background-hover: var(--background-modifier-hover);
+  --tab-inner-border-color-hover: transparent;
+  --tab-radius: 7px;
+  --tab-text-color-focused-active: var(--text-normal);
+  box-shadow: inset 0 -1px var(--background-modifier-border);
+}
+body:not(.is-mobile) .mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-header-container .workspace-tab-header.is-active .workspace-tab-header-inner-title {
+  font-weight: 600;
+}
+body:not(.is-mobile) .mod-root .workspace-tabs:not(.mod-stacked) > .workspace-tab-header-container .workspace-tab-header.is-active .workspace-tab-header-inner-icon {
+  color: var(--text-accent);
+}
+
+/* Native sidebars only. The navigator plugin owns its own tree and selection treatment. */
+body:not(.is-mobile) :is(.mod-left-split, .mod-right-split) .workspace-leaf-content:is([data-type="file-explorer"], [data-type="outline"], [data-type="backlink"], [data-type="bookmarks"], [data-type="search"]) {
+  --nav-item-radius: 7px;
+  --nav-item-background-active: var(--awb-selection);
+  --nav-item-color-active: var(--text-normal);
+  --nav-item-weight-active: 600;
+  --nav-item-background-hover: var(--background-modifier-hover);
+  --nav-indentation-guide-color: color-mix(in srgb, var(--text-muted) 20%, transparent);
+}
+body:not(.is-mobile) :is(.mod-left-split, .mod-right-split) .workspace-tab-header-container {
+  --tab-inner-background-active: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-secondary));
+  --tab-text-color-focused-active: var(--text-normal);
+  --tab-radius: 7px;
+}
+
+/* Leave the user's text face, point size and line width intact in both Markdown modes. */
+body .workspace-leaf-content[data-type="markdown"] > .view-content {
+  --inline-title-weight: 650;
+  --inline-title-line-height: 1.26;
+  --h1-weight: 650;
+  --h2-weight: 620;
+  --h3-weight: 600;
+  --h1-letter-spacing: -.025em;
+  --h2-letter-spacing: -.018em;
+  --h3-letter-spacing: -.008em;
+  --blockquote-border-thickness: 2px;
+  --blockquote-border-color: color-mix(in srgb, var(--interactive-accent) 48%, var(--background-modifier-border));
+}
+body:not(.is-mobile) .mod-root .markdown-reading-view .markdown-rendered a.internal-link {
+  text-underline-offset: .16em;
+}

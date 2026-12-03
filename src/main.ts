@@ -144,8 +144,10 @@ import { EditorPreferences, importEditorPreferences } from "./ai-reader/editor-p
 import AIReaderPlugin from "./ai-reader/plugin";
 import { loadEditingToolbar } from "./ai-reader/editing-toolbar";
 import { homeLivePreview } from "./ai-reader/home-live-preview";
+import { registerWorkbenchTools } from "./ai-reader/workbench-tools";
 import { registerHomeDashboard } from "./ai-reader/home-dashboard";
 import "./ai-reader/home-dashboard.css";
+import "./ai-reader/home-library.css";
 import { openHomepage, registerHomepage } from "./ai-reader/homepage";
 import type { AIReaderSettings } from "./types";
 import "./ai-reader/styles.css";
@@ -442,6 +444,7 @@ loadViews () {
   }
   loadCommands() {
     registerHomepage(this);
+    registerWorkbenchTools(this);
     registerHomeDashboard(this);
     this.registerEditorExtension(homeLivePreview);
     attachCommands(this)
@@ -841,7 +844,7 @@ this.markdownAdapter = new ObsidianMarkdownFiletypeAdapter(this);
       const local = await this.localReaderTarget();
       if (local) return await readLocalReaderSettings(local);
     } catch {
-      new Notice("AI Reader 无法读取本机模型配置，请检查配置文件链接。");
+      new Notice("AI 工作台无法读取本机模型配置，请检查配置文件链接。");
     }
     const data = (await this.loadData()) || {};
     if (data.aiReader && typeof data.aiReader === "object") return data.aiReader;

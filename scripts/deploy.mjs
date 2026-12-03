@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
-const usage = "npm run deploy [-- --vault <vault-root> | -- <vault-plugin-dir>]";
+const usage = "npm run deploy -- [--with-theme | --theme-only] [--vault <vault-root> | <vault-plugin-dir>]";
 
 function registryPath() {
   const home = homedir();
@@ -39,28 +39,37 @@ function destination(args, id) {
   return join(config, "plugins", id);
 }
 
-function deploy(args) {
-  const id = JSON.parse(readFileSync(join(project, "manifest.json"), "utf8")).id;
-  const dest = destination(args, id);
-  if (basename(dest) !== id || basename(dirname(dest)) !== "plugins" ||
-      !statSync(dirname(dirname(dest)), {throwIfNoEntry: false})?.isDirectory()) {
-    throw new Error(`Expected an existing vault configuration directory followed by plugins/${id}.`);
-  }
-  const files = ["main.js", "styles.css", "manifest.json"];
+function install(source, dest, files) {
   for (const file of files) {
-    if (!statSync(join(project, file), {throwIfNoEntry: false})?.isFile()) {
-      throw new Error(`Missing ${file}. Run npm run build first.`);
+    if (!statSync(join(source, file), {throwIfNoEntry: false})?.isFile()) {
+      throw new Error(`Missing ${file} in ${source}. Check sources and run npm run build for the plugin.`);
     }
   }
   mkdirSync(dest, {recursive: true});
   const staging = mkdtempSync(join(dest, ".install-"));
   try {
-    for (const file of files) copyFileSync(join(project, file), join(staging, file));
+    for (const file of files) copyFileSync(join(source, file), join(staging, file));
     for (const file of files) renameSync(join(staging, file), join(dest, file));
   } finally {
     rmSync(staging, {recursive: true, force: true});
   }
-  console.log(`Installed ${id} in ${dest}`);
+  console.log(`Installed ${basename(dest)} in ${dest}`);
+}
+
+function deploy(args) {
+  const mode = args.filter(x => x === "--theme-only" || x === "--with-theme");
+  if (mode.length > 1) throw new Error(usage);
+  const id = JSON.parse(readFileSync(join(project, "manifest.json"), "utf8")).id;
+  const dest = destination(args.filter(x => x !== mode[0]), id);
+  if (basename(dest) !== id || basename(dirname(dest)) !== "plugins" ||
+      !statSync(dirname(dirname(dest)), {throwIfNoEntry: false})?.isDirectory()) {
+    throw new Error(`Expected an existing vault configuration directory followed by plugins/${id}.`);
+  }
+  if (mode[0] !== "--theme-only") install(project, dest, ["main.js", "styles.css", "manifest.json"]);
+  if (mode.length) {
+    const theme = "AI 工作台";
+    install(join(project, "themes", theme), join(dirname(dirname(dest)), "themes", theme), ["theme.css", "manifest.json"]);
+  }
 }
 
 try {

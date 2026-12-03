@@ -1,0 +1,46 @@
+.air-settings {
+  container: reader-settings / inline-size;
+  --air-settings-rule: var(--background-modifier-border);
+}
+.air-settings h2 {
+  max-width: 45rem;
+  margin: 1px auto 25px;
+  color: var(--text-normal);
+  font: 650 clamp(22px, 5cqi, 32px)/1.22 var(--font-interface);
+  letter-spacing: -.035em;
+}
+.air-settings .air-settings-section { max-width: 45rem; margin: 0 auto 24px; }
+.air-settings .air-settings-section h3 {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 9px; padding: 0; border: 0;
+  font: 600 var(--font-ui-medium)/1.4 var(--font-interface); color: var(--text-normal);
+}
+.air-settings .air-settings-icon {
+  display: grid; place-items: center; width: 25px; height: 25px; border-radius: 7px;
+  background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+  color: var(--text-accent);
+}
+.air-settings .air-settings-icon svg { width: 15px; height: 15px; }
+.air-settings .air-settings-rows {
+  border: 1px solid var(--air-settings-rule); border-radius: 12px;
+  padding: 0 clamp(12px, 3cqi, 20px); background: var(--background-primary);
+}
+.air-settings .air-settings-section .setting-item {
+  gap: 18px; margin: 0; padding: 13px 0; border: 0; border-radius: 0;
+  box-shadow: none; background: transparent;
+}
+.air-settings .air-settings-section .setting-item + .setting-item { border-top: 1px solid var(--air-settings-rule); }
+.air-settings .setting-item-info { min-width: 0; }
+.air-settings .setting-item-name { font-weight: 550; }
+.air-settings .setting-item-control { min-width: 0; }
+.air-settings .setting-item-control :is(input:not([type=checkbox]), select) {
+  width: clamp(11rem, 38cqi, 19rem); max-width: 100%;
+}
+.air-settings .air-settings-result { white-space: pre-line; overflow-wrap: anywhere; }
+.air-settings .air-settings-result[data-state="success"] { color: var(--text-success); }
+.air-settings .air-settings-result[data-state="error"] { color: var(--text-error); }
+@container reader-settings (max-width: 440px) {
+  .air-settings .air-settings-section .setting-item:has(input:not([type=checkbox]), select) {
+    align-items: stretch; flex-direction: column; gap: 7px;
+  }
+  .air-settings .setting-item-control :is(input:not([type=checkbox]), select) { width: 100%; }
+}

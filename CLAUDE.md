@@ -1,6 +1,6 @@
-# AI Reader for Obsidian — developer notes
+# AI 工作台 for Obsidian — developer notes
 
-An Obsidian desktop plugin (TypeScript + esbuild) with final plugin ID `ai-reader`. It combines the AI Reader feature set with the vendored Make.md workspace implementation. The AI Reader layer is under `src/ai-reader/`; Make.md sources are under `src/makemd/`; the unified entry point is `src/main.ts`.
+An Obsidian desktop plugin (TypeScript + esbuild) with stable plugin ID `ai-reader` and a standalone theme in `themes/AI 工作台/`. It combines the AI Reader feature set with the vendored Make.md workspace implementation. The AI Reader layer is under `src/ai-reader/`; Make.md sources are under `src/makemd/`; the unified entry point is `src/main.ts`.
 The panel is an `ItemView` in `src/view.ts`; the AI Reader feature adapter is `src/ai-reader/plugin.ts`; the provider layer is `src/llm.ts`;
 document parsing is `src/source.ts`; highlights-into-note are `src/annotate.ts`;
 the tool-calling agent is `src/agent.ts`. Run the headless test suite with `npm test`.
@@ -12,6 +12,7 @@ the tool-calling agent is `src/agent.ts`. Run the headless test suite with `npm 
   do not bump the version and do not push. Only when the user confirms do you
   bump `manifest.json` + `versions.json`, commit, and push.
 - Run `npm test` and `npm run build` before deployment. The build type-checks and bundles the plugin.
+- Use `--with-theme` or `--theme-only` to install the companion theme. Theme selection belongs to the vault.
 - Run `npm run deploy` to install into the single registered vault. Select a target explicitly with `npm run deploy -- --vault "/path/to/vault"` when multiple vaults exist. A positional plugin directory supports a custom Obsidian configuration folder.
 - **Scan for secrets before every commit.** Never commit an API key.
   ```bash

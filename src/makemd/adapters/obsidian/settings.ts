@@ -19,6 +19,9 @@ type SettingObject = {
 }
 
 export class MakeMDPluginSettingsTab extends PluginSettingTab {
+  id = "ai-reader-workspace";
+  name = "AI 工作台 · 工作空间";
+  icon = "panels-top-left";
   plugin: MakeMDPlugin;
 
   constructor(app: App, plugin: MakeMDPlugin) {

@@ -15,9 +15,9 @@ export function registerSelectionUI(plugin: AIReaderPlugin) {
     const text = (editor.getSelection() || "").trim();
     if (!text || !plugin.settings.apiKey) return;
     const lang = plugin.settings.language || "中文";
-    menu.addItem((i) => i.setTitle("AI Reader：引用到当前对话").setIcon("bot").onClick(() => quoteToSidebar(plugin, view.file, text)));
-    menu.addItem((i) => i.setTitle("AI Reader：解释").setIcon("message-square").onClick(() => explainToSidebar(plugin, view.file, text)));
-    menu.addItem((i) => i.setTitle("AI Reader：翻译").setIcon("languages").onClick(async () => {
+    menu.addItem((i) => i.setTitle("AI 对话：引用到当前对话").setIcon("bot").onClick(() => quoteToSidebar(plugin, view.file, text)));
+    menu.addItem((i) => i.setTitle("AI 对话：解释").setIcon("message-square").onClick(() => explainToSidebar(plugin, view.file, text)));
+    menu.addItem((i) => i.setTitle("AI 对话：翻译").setIcon("languages").onClick(async () => {
       const ans = await plugin.llm.callLLM([{ role: "system", content: "You are a professional translator. Translate into " + lang + ". Output only the translation." }, { role: "user", content: text }]).catch((e) => "翻译失败：" + e.message);
       new Notice(ans.slice(0, 500));
     }));

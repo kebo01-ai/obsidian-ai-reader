@@ -10,7 +10,7 @@ export function urlHost(u: string): string { try { return new URL(u).host; } cat
 // Google search via Serper (serper.dev). Needs a Serper key.
 export async function webSearch(serperKey: string, query: string, num?: number): Promise<SearchResult[]> {
   const key = (serperKey || "").trim();
-  if (!key) throw new Error("未配置 Serper API Key（设置 → AI Reader）。");
+  if (!key) throw new Error("未配置 Serper API Key（设置 → AI 工作台 → 模型与对话）。");
   const n = Math.max(1, Math.min(10, parseInt(String(num), 10) || 6));
   const resp = await httpText("https://google.serper.dev/search",
     { method: "POST", headers: { "X-API-KEY": key, "Content-Type": "application/json" }, body: JSON.stringify({ q: query, num: n }) },

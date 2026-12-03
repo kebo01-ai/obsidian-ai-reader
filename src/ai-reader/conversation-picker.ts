@@ -1,4 +1,4 @@
-import { App, SuggestModal } from "obsidian";
+import { App, setIcon, SuggestModal } from "obsidian";
 import { Conversation } from "./conversations";
 
 export class ConversationPicker extends SuggestModal<Conversation> {
@@ -7,6 +7,7 @@ export class ConversationPicker extends SuggestModal<Conversation> {
   constructor(app: App, private items: Conversation[], private path: string | undefined,
               private selected: string | undefined, private choose: (item: Conversation) => void) {
     super(app);
+    this.modalEl.classList.add("air-history-picker");
     this.setPlaceholder("搜索话题或文档名…");
     this.emptyStateText = "没有匹配的对话";
     if (path) {
@@ -30,9 +31,18 @@ export class ConversationPicker extends SuggestModal<Conversation> {
   }
 
   renderSuggestion(item: Conversation, el: HTMLElement) {
-    el.createDiv({text: item.title + (item.id === this.selected ? " ✓" : "")});
-    el.createDiv({cls: "suggestion-note", text: (item.path || "原文未找到") + " · " +
-      new Date(item.updated).toLocaleDateString()});
+    const row = el.createDiv("air-history-row");
+    const selected = item.id === this.selected;
+    const glyph = row.createSpan({cls: "air-history-glyph"});
+    if (selected) glyph.setAttribute("aria-label", "上次选择的对话");
+    setIcon(glyph, selected ? "message-circle-check" : "message-circle");
+    const lines = row.createDiv("air-history-lines");
+    lines.createSpan({cls: "air-history-name", text: item.title});
+    lines.createSpan({cls: "air-history-source", text: item.path || "原文未找到"});
+    const date = new Date(item.updated);
+    const recent = date.toDateString() === new Date().toDateString();
+    const label = recent ? date.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : date.toLocaleDateString();
+    row.createEl("time", {cls: "air-history-date", text: label, attr: {title: date.toLocaleString()}});
   }
 
   onChooseSuggestion(item: Conversation) { this.choose(item); }

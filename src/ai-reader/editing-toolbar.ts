@@ -21,7 +21,7 @@ export async function loadEditingToolbar(host: Plugin & { disposed: boolean }) {
     saveData(data: unknown) { return store.save(data); }
   }
   const toolbar = new HostedToolbar(host.app, {
-    ...host.manifest, id: "editing-toolbar", name: "AI Reader · 编辑工具栏", version: "4.1.14", dir,
+    ...host.manifest, id: "editing-toolbar", name: `${host.manifest.name} · 编辑工具栏`, version: "4.1.14", dir,
   });
   host.register(() => toolbar.unload());
   try {
