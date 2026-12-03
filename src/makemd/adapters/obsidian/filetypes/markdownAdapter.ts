@@ -278,7 +278,7 @@ public app: App;
             return true;
             
     }
-    public async parseCache (file: AFile, refresh?: boolean) {
+    public async parseCache (file: AFile, refresh?: boolean, startupThumbnails?: ReadonlySet<string>) {
         if (!file) return;
         const fCache = this.app.metadataCache.getCache(file.path);
         if (!fCache) return;
@@ -334,7 +334,7 @@ public app: App;
         
         if (this.plugin.superstate.settings.noteThumbnails) {
             const thumbnailPath = `${this.cacheDirectory}/${hashCode(file.path)}.jpeg`;
-            if ((await this.middleware.fileExists(thumbnailPath)))
+            if (startupThumbnails ? startupThumbnails.has(thumbnailPath) : await this.middleware.fileExists(thumbnailPath))
             {
                 this.thumbnailFreshCache.set(file.path, true);
                 updatedCache.label.thumbnail = thumbnailPath;   

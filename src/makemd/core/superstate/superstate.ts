@@ -367,16 +367,14 @@ public api: API;
 
     public async loadFromCache() {
         this.dispatchEvent("superstateReindex", null)
-        const allIcons = new Map((await this.persister.loadAll('icon')).map(row => [row.path, row]))
-        
-        // Load SVG files - Let AssetManager handle icon caching
-        this.spaceManager.allPaths(['svg']).forEach(s => {
-            const row = allIcons.get(s);
-            if (row?.cache.length > 0 && this.assets) {
-                // AssetManager will handle all icon caching
-                this.assets.cacheIconFromPath(s, row.cache);
+        const iconRows = await this.persister.loadAll('icon');
+        if (this.assets && iconRows.length) {
+            const allIcons = new Map(iconRows.map(row => [row.path, row]));
+            for (const path of this.spaceManager.allPaths(['svg'])) {
+                const row = allIcons.get(path);
+                if (row?.cache.length) this.assets.cacheIconFromPath(path, row.cache);
             }
-        });
+        }
         const allPaths = await this.persister.loadAll('path')
         const allSpaces = await this.persister.loadAll('space');
         const allContexts = await this.persister.loadAll('context')

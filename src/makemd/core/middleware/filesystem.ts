@@ -141,11 +141,11 @@ export class FilesystemMiddleware {
         return this.adapterForPath(path).parentPathForPath(path);
     }
     
-    public async createFileCache (path: string) {
+    public async createFileCache (path: string, startupThumbnails?: ReadonlySet<string>) {
         const file = await this.getFile(path);
         for (const adapter of this.filetypeAdaptersForFile(file)) {
             if (adapter.parseCache)
-            await adapter.parseCache(file, false);
+            await adapter.parseCache(file, false, startupThumbnails);
         }
 
         

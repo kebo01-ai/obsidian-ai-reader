@@ -136,13 +136,23 @@ export class ObsidianFileSystem implements FileSystemAdapter {
         this.plugin.registerEvent(this.plugin.app.vault.on("delete", this.onDelete));
         this.plugin.registerEvent(this.plugin.app.vault.on("rename", this.onRename));
         this.plugin.registerEvent(this.plugin.app.vault.on("raw", this.onRaw));
+        // Snapshot hidden thumbnail paths once for this hydration pass. Subsequent
+        // metadata changes and on-demand thumbnail generation still query the adapter.
+        let startupThumbnails: Set<string> | undefined;
+        if (this.plugin.superstate.settings.noteThumbnails) {
+            try {
+                const directory = this.plugin.markdownAdapter.cacheDirectory;
+                const listing = await this.plugin.app.vault.adapter.list(directory);
+                startupThumbnails = new Set(listing.files);
+            } catch { /* Older adapters or an unavailable directory: use individual lookups. */ }
+        }
         // Limit simultaneous adapter reads and yield to the host between batches.
         const batchSize = 32;
         for (let offset = 0; offset < this.vaultDBCache.length; offset += batchSize) {
             if (this.plugin.disposed) return;
             const batch = this.vaultDBCache.slice(offset, offset + batchSize);
             await Promise.all(batch.filter(row => this.cache.has(row.path))
-                .map(row => this.middleware.createFileCache(row.path)));
+                .map(row => this.middleware.createFileCache(row.path, startupThumbnails)));
             if (offset + batchSize < this.vaultDBCache.length) {
                 await new Promise(resolve => setTimeout(resolve, 0));
             }

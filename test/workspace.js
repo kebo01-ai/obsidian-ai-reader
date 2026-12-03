@@ -106,19 +106,22 @@ module.exports = async function workspaceTests(m, ok, eq) {
   const filesInVault = Array.from({length: 99}, (_, i) => ({
     name: String(i), path: i + ".md", filename: i + ".md", extension: "md", ctime: 1, parent: "/", isFolder: false,
   }));
+  let thumbnailListings = 0;
+  const thumbnailSnapshots = new Set();
   let stats = 0, activeReads = 0, peakReads = 0, completedReads = 0;
   const savedLabels = new Map([["0.md", JSON.stringify({label: {sticker: "star"}, ctime: 17})]]);
   const listeners = new Map();
   const hostFile = {
     disposed: false, settingsPath: "custom/plugins/ai-reader/data.json",
     app: { vault: {files: filesInVault, on: (name, fn) => listeners.set(name, fn),
-      adapter: { stat: async () => { stats++; return {mtime: 123}; } }},
+      adapter: { list: async () => { thumbnailListings++; return {files:[".makemd/thumbnails/123.jpeg"]}; }, stat: async () => { stats++; return {mtime: 123}; } }},
       metadataCache: {on: () => {}}},
-    superstate: {settings: {hiddenExtensions: [], spaceSubFolder: ".space", spacesFolder: "Spaces", hiddenFiles: []}},
-    markdownAdapter: {forgetPath() {}}, registerEvent() {},
+    superstate: {settings: {noteThumbnails:true, hiddenExtensions: [], spaceSubFolder: ".space", spacesFolder: "Spaces", hiddenFiles: []}},
+    markdownAdapter: {cacheDirectory:".makemd/thumbnails", forgetPath() {}}, registerEvent() {},
   };
   const filesystem = new m.ObsidianFileSystem(hostFile, {
-    async createFileCache() {
+    async createFileCache(_path, thumbnails) {
+      thumbnailSnapshots.add(thumbnails);
       peakReads = Math.max(peakReads, ++activeReads);
       await tick();
       activeReads--;
@@ -134,6 +137,7 @@ module.exports = async function workspaceTests(m, ok, eq) {
     remove: async path => { removed.push(path); savedLabels.delete(path); },
   };
   await filesystem.loadCacheFromObsidianCache();
+  eq([thumbnailListings, thumbnailSnapshots.size, [...thumbnailSnapshots][0]?.size], [1, 1, 1], "startup shares a single thumbnail directory listing");
   eq([completedReads, peakReads], [99, 32], "startup processes every file with at most 32 concurrent adapter reads");
   eq(removed, [], "valid filenames do not remove saved cache rows during startup");
   eq([filesystem.cache.get("0.md").ctime, filesystem.cache.get("0.md").label.sticker], [17, "star"], "legacy timestamps and custom labels survive hydration");
@@ -165,5 +169,27 @@ module.exports = async function workspaceTests(m, ok, eq) {
   await restored.initialize();
   eq((await restored.loadAll("file")).map(({path, cache}) => [path, cache]),
     [["A's note", "custom label"]], "unload flushes a pending SQLite snapshot that a fresh cache can read");
+  const oldVersion = restored.indexVersion;
+  restored.indexVersion = oldVersion + "-next";
+  await restored.store("A's note", "custom label", "file");
+  await restored.store("second", "edited", "file");
+  restored.db.run("INSERT INTO file VALUES (?, ?, ?)", ["stale", "orphan", "previous"]);
+  restored.cleanType("file");
+  restored.cleanType("file");
+  eq((await restored.loadAll("file")).map(row => row.path).sort(), ["A's note", "second"], "cleanup retains confirmed identical rows and prunes stale rows");
+  await restored.store("A's note", "updated", "file");
+  await restored.remove("second", "file");
+  eq((await restored.loadAll("file")).map(row => row.cache), ["updated"], "a changed or deleted row supersedes its warm-cache confirmation");
   await restored.unload();
+
+  const snapshot = files.get(cachePath);
+  const warm = new m.LocalStorageCache(cachePath, adapter, ["file", "extra"]);
+  await warm.initialize();
+  await warm.store("A's note", "updated", "file");
+  warm.cleanType("file");
+  eq((await warm.loadAll("file")).length, 1, "adding a cache table preserves existing rows");
+  ok(warm.db.exec("SELECT name FROM sqlite_schema WHERE name = 'extra'")[0]?.values.length === 1, "older caches support new table types");
+  await warm.unload();
+  ok(files.get(cachePath) === snapshot, "replaying identical metadata skips the compressed snapshot");
+
 };

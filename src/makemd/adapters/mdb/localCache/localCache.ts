@@ -1,5 +1,5 @@
 
-import { dbResultsToDBTables, deleteFromDB, getZippedDB, insertIntoDB, replaceDB, saveZippedDBFile, selectDB } from "adapters/mdb/db/db";
+import { deleteFromDB, getZippedDB, replaceDB, saveZippedDBFile, selectDB } from "adapters/mdb/db/db";
 import { MDBFileTypeAdapter } from "adapters/mdb/mdbAdapter";
 import { debounce } from "lodash";
 import { CacheDBSchema } from "schemas/cache";
@@ -18,6 +18,9 @@ export class LocalStorageCache implements LocalCachePersister {
         this.defaultTables = types.reduce((acc, type) => ({...acc, [type]: CacheDBSchema}), {})
     }
 
+    // Records confirmed during this index run survive cleanup even when their
+    // serialized contents were identical and the SQLite row needed no write.
+    private unchanged = new Map<string, Set<string>>();
     private disposed = false;
     private writes: Promise<unknown> = Promise.resolve();
 
@@ -38,6 +41,7 @@ export class LocalStorageCache implements LocalCachePersister {
         this.debounceSaveSpaceDatabase.flush();
         this.initialized = false;
         this.db?.close();
+        this.unchanged.clear();
         return this.writes;
     }
     public async initialize () {
@@ -48,20 +52,10 @@ export class LocalStorageCache implements LocalCachePersister {
             return;
         }
         this.db = db;
-        let tables;
-        try {
-            tables =  dbResultsToDBTables(
-                this.db.exec(
-                    "SELECT name FROM sqlite_schema WHERE type ='table' AND name NOT LIKE 'sqlite_%';"
-                    )
-            );
-            } catch (e) {
-                this.mdbAdapter.plugin.superstate.ui.error(e);
-            tables = [];
-            }
-        if (tables.length == 0) {
-            replaceDB(this.db, this.defaultTables);
-        }
+        const tables = this.db.exec("SELECT name FROM sqlite_schema WHERE type = 'table'");
+        const existing = new Set((tables[0]?.values ?? []).map(row => String(row[0])));
+        const missing = Object.entries(this.defaultTables).filter(([name]) => !existing.has(name));
+        if (missing.length) replaceDB(this.db, Object.fromEntries(missing));
         this.initialized = true;
     }
 
@@ -70,6 +64,7 @@ export class LocalStorageCache implements LocalCachePersister {
     }
 public reset() {
     if (!this.initialized) return;
+    this.unchanged.clear();
     replaceDB(this.db, this.defaultTables);
     this.debounceSaveSpaceDatabase();
 }
@@ -78,25 +73,43 @@ public reset() {
         if (!this.initialized) return;
         if (!this.db) return;
 
-        insertIntoDB(this.db, {
-            [type]: {...this.defaultTables[type], rows: [{ path, cache, version: this.indexVersion}]},
-        }, true)
-        this.debounceSaveSpaceDatabase();
-        return;
+        if (!Object.prototype.hasOwnProperty.call(this.defaultTables, type)) return;
+        this.db.run(`INSERT INTO "${type}" (path, cache, version) VALUES (?, ?, ?)
+            ON CONFLICT(path) DO UPDATE SET cache = excluded.cache, version = excluded.version
+            WHERE cache IS NOT excluded.cache`, [path, cache, this.indexVersion]);
+        if (this.db.getRowsModified()) {
+            this.debounceSaveSpaceDatabase();
+        } else {
+            let paths = this.unchanged.get(type);
+            if (!paths) {
+                paths = new Set<string>();
+                this.unchanged.set(type, paths);
+            }
+            paths.add(path);
+        }
     }
     public async remove(path: string, type: string): Promise<void> {
-        if (!this.initialized) return;
-        if (!this.db) return;
-        deleteFromDB(this.db, type, `path='${sanitizeSQLStatement(path)}'`)
-        this.debounceSaveSpaceDatabase();
-        return;
-    }
-    public cleanType (type: string) {
-        if (!this.initialized) return;
-        if (!this.db) return;
-        deleteFromDB(this.db, type, `version != '${this.indexVersion}'`);
+        if (!this.initialized || !this.db) return;
+        this.unchanged.get(type)?.delete(path);
+        deleteFromDB(this.db, type, `path='${sanitizeSQLStatement(path)}'`);
         if (this.db.getRowsModified()) this.debounceSaveSpaceDatabase();
-        return;
+    }
+    public cleanType(type: string) {
+        if (!this.initialized || !this.db || !Object.prototype.hasOwnProperty.call(this.defaultTables, type)) return;
+        const confirmed = this.unchanged.get(type);
+        if (!confirmed?.size) {
+            deleteFromDB(this.db, type, `version != '${this.indexVersion}'`);
+            if (this.db.getRowsModified()) this.debounceSaveSpaceDatabase();
+            return;
+        }
+        // Select only keys, never the (potentially large) serialized path metadata.
+        const candidates = this.db.exec(`SELECT path FROM "${type}" WHERE version != ?`, [this.indexVersion]);
+        const stale = (candidates[0]?.values ?? []).map(row => String(row[0])).filter(path => !confirmed.has(path));
+        for (let i = 0; i < stale.length; i += 256) {
+            const batch = stale.slice(i, i + 256);
+            this.db.run(`DELETE FROM "${type}" WHERE path IN (${batch.map(() => "?").join(",")})`, batch);
+        }
+        if (stale.length) this.debounceSaveSpaceDatabase();
     }
     private debounceSaveSpaceDatabase = debounce(
         () => {
