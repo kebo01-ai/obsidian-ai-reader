@@ -143,9 +143,10 @@ export function figIndex(blocks: Block[]): string {
   for (const b of blocks) {
     if ((b.type === "image" || b.type === "table" || b.type === "math") && hasLoc(b)) {
       figs.push("[B" + b.id + " " + locLabel(b) + "] " + figKind(b.type) + (b.text ? ": " + b.text.slice(0, 60) : ""));
+      if (figs.length === 80) break;
     }
   }
-  return figs.length ? "\n\nFigures/tables/formulas index:\n" + figs.slice(0, 80).join("\n") : "";
+  return figs.length ? "\n\nFigures/tables/formulas index:\n" + figs.join("\n") : "";
 }
 
 // Group blocks into sections by preceding heading (ported from _buildSections).

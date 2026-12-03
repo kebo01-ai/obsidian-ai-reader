@@ -1,9 +1,8 @@
 /* Exercises the riskiest string-surgery code (annotate.ts) against an in-memory
- * vault, plus the Markdown parser against real vault notes. Node only. */
+ * vault, plus the Markdown parser against project Markdown files. Node only. */
 const esbuild = require("esbuild");
 const path = require("path");
 const fs = require("fs");
-const os = require("os");
 
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.error("  ✗ " + m); } else console.log("  ✓ " + m); };
@@ -88,14 +87,9 @@ const ok = (c, m) => { if (!c) { fails++; console.error("  ✗ " + m); } else co
     ok(!ua.some((x) => x.includes("ours")), "ignores our own %%air:%% comments");
   }
 
-  // ---- parse REAL vault notes: must not crash, produces blocks ----
-  const vault = path.join(os.homedir(), "dongzhe-md");
-  const pick = [];
-  const walk = (d, depth) => { if (depth > 2 || pick.length >= 6) return; for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (pick.length >= 6) break; if (e.name.startsWith(".")) continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p, depth + 1); else if (e.name.endsWith(".md") && fs.statSync(p).size > 800) pick.push(p); } };
-  try { walk(path.join(vault, "Paper-Reading"), 0); } catch (e) {}
-  try { if (pick.length < 3) walk(vault, 0); } catch (e) {}
-  console.log("  real notes sampled:", pick.length);
-  for (const p of pick) {
+  // Exercise offsets against longer Markdown documents shipped with this checkout.
+  for (const name of ["README.md", "CLAUDE.md"]) {
+    const p = path.join(__dirname, "..", name);
     const text = fs.readFileSync(p, "utf8");
     let blocks;
     try { blocks = m.parseMarkdownBlocks(text); } catch (e) { ok(false, "parse crashed on " + path.basename(p) + ": " + e.message); continue; }

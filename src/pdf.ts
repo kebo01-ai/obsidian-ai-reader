@@ -1,51 +1,125 @@
-/* Best-effort PDF support (secondary). Obsidian has no public PDF structured-
- * text / annotation API, so we read text from the open viewer's pdf.js document.
- * PDF blocks carry a page number only (no char range) — so they can be cited and
- * jumped to by page, but NOT highlighted/written back (that's Markdown-only). */
-import { Block } from "./types";
+/* Read text and its positions from the open Obsidian PDF.js viewer. */
+import { createHash } from "crypto";
+import { Block, PdfQuad } from "./types";
 import { splitSentences } from "./source";
 
+interface TextItem {
+  str: string;
+  transform: number[];
+  width: number;
+  height: number;
+  dir: string;
+  fontName: string;
+  hasEOL: boolean;
+}
+
+interface TextStyle { ascent?: number; descent?: number; vertical?: boolean; }
+type TextRun = { start: number; end: number; item: TextItem };
+
 export function isPdfView(view: any): boolean {
-  return !!(view && view.getViewType && view.getViewType() === "pdf");
+  return view?.getViewType?.() === "pdf";
 }
 
-function pdfDocumentOf(view: any): any {
-  try { return view.viewer && view.viewer.child && view.viewer.child.pdfViewer && view.viewer.child.pdfViewer.pdfViewer && view.viewer.child.pdfViewer.pdfViewer.pdfDocument; } catch (e) {}
-  try { return view.viewer.child.pdfViewer.pdfDocument; } catch (e) {}
-  return null;
-}
-function pdfViewerOf(view: any): any {
-  try { return view.viewer.child.pdfViewer.pdfViewer; } catch (e) {}
-  try { return view.viewer.child.pdfViewer; } catch (e) {}
-  return null;
+function pdfViewerOf(view: any) {
+  const viewer = view?.viewer?.child?.pdfViewer;
+  return viewer?.pdfViewer ?? viewer;
 }
 
-export async function extractPdfBlocks(view: any): Promise<Block[]> {
-  const doc = pdfDocumentOf(view);
-  if (!doc || typeof doc.getPage !== "function") throw new Error("无法读取该 PDF 的文本（请用内置 PDF 阅读器打开）。");
-  const blocks: Block[] = [];
-  let id = 0;
-  const n = doc.numPages || 0;
-  for (let p = 1; p <= n; p++) {
-    let pageText = "";
-    try {
-      const page = await doc.getPage(p);
-      const tc = await page.getTextContent();
-      pageText = (tc.items || []).map((it: any) => it.str + (it.hasEOL ? "\n" : " ")).join("");
-    } catch (e) { continue; }
-    const norm = pageText.replace(/[ \t]+/g, " ").trim();
-    if (!norm) continue;
-    for (const sent of splitSentences(norm)) {
-      const t = sent.text.replace(/\s+/g, " ").trim();
-      if (!t) continue;
-      blocks.push({ id: id++, type: "paragraph", text: t.length > 2000 ? t.slice(0, 2000) + "…" : t, page: p, pageLabel: String(p) });
-    }
+function runQuad(item: TextItem, from: number, to: number, style?: TextStyle): PdfQuad | null {
+  if (style?.vertical || !item.transform || !(item.width > 0 && item.height > 0)) return null;
+  const [a, b, c, d, x, y] = item.transform;
+  const advance = Math.hypot(a, b);
+  const vertical = Math.hypot(c, d);
+  if (!advance || !vertical) return null;
+  const dx = a / advance * item.width, dy = b / advance * item.width;
+  const vx = c / vertical * item.height, vy = d / vertical * item.height;
+  const top = style?.ascent ?? (style?.descent != null ? 1 + style.descent : 0.8);
+  const bottom = top - 1;
+  const rtl = item.dir === "rtl";
+  const left = (rtl ? item.str.length - to : from) / item.str.length;
+  const right = (rtl ? item.str.length - from : to) / item.str.length;
+  const point = (h: number, v: number) => [x + dx * h + vx * v, y + dy * h + vy * v] as const;
+  // PDF text markup uses the corner order used by Acrobat and PDF.js.
+  const quad: PdfQuad = [...point(left, top), ...point(right, top), ...point(left, bottom), ...point(right, bottom)];
+  return quad.every(Number.isFinite) ? quad : null;
+}
+
+export function pdfPageBlocks(
+  items: TextItem[], styles: Record<string, TextStyle>, page: number, firstId: number
+): Block[] {
+  let text = "";
+  const runs: TextRun[] = [];
+  for (const item of items) {
+    if (typeof item.str !== "string") continue;
+    const start = text.length;
+    text += item.str;
+    runs.push({ start, end: text.length, item });
+    text += item.hasEOL ? "\n" : " ";
   }
-  if (!blocks.length) throw new Error("该 PDF 没有可提取的文本（可能是扫描件）。");
+  const offsets: number[] = [];
+  const normalized = text.replace(/[ \t]+|[^ \t]+/g, (part, from: number) => {
+    if (/^[ \t]/.test(part)) { offsets.push(from); return " "; }
+    for (let i = 0; i < part.length; i++) offsets.push(from + i);
+    return part;
+  });
+  const blocks: Block[] = [];
+  let firstRun = 0;
+  // Preserve the sentence boundaries/IDs used in existing chat histories.
+  for (const sentence of splitSentences(normalized)) {
+    const raw = sentence.text.trim();
+    if (!raw) continue;
+    const from = sentence.start + sentence.text.length - sentence.text.trimStart().length;
+    const start = offsets[from];
+    const end = offsets[from + raw.length - 1] + 1;
+    const pdfQuads: PdfQuad[] = [];
+    while (firstRun < runs.length && runs[firstRun].end <= start) firstRun++;
+    for (let i = firstRun; i < runs.length && runs[i].start < end; i++) {
+      const run = runs[i];
+      const overlap = text.slice(Math.max(start, run.start), Math.min(end, run.end));
+      const trimmed = overlap.trim();
+      if (!trimmed) continue;
+      const from = Math.max(start, run.start) - run.start + overlap.length - overlap.trimStart().length;
+      const quad = runQuad(run.item, from, from + trimmed.length, styles[run.item.fontName]);
+      if (quad) pdfQuads.push(quad);
+    }
+    const sentenceText = raw.replace(/\s+/g, " ");
+    blocks.push({
+      id: firstId + blocks.length, type: "paragraph", page, pageLabel: String(page), pdfQuads,
+      text: sentenceText.length > 2000 ? sentenceText.slice(0, 2000) + "…" : sentenceText,
+    });
+  }
   return blocks;
 }
 
+export function pdfDigest(bytes: ArrayBuffer | Uint8Array): string {
+  return createHash("sha256").update(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).digest("hex");
+}
+
+export async function extractPdfBlocks(view: any): Promise<{ blocks: Block[]; digest: string }> {
+  const file = view?.file;
+  let doc = pdfViewerOf(view)?.pdfDocument;
+  // "file-open" can fire while the internal PDF view is still being attached.
+  for (let i = 0; !doc && view && i < 40 && view.file === file; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    doc = pdfViewerOf(view)?.pdfDocument;
+  }
+  if (view?.file !== file) throw new Error("PDF 已切换，请重试。");
+  if (!doc?.getPage) throw new Error("请等 PDF 在 Obsidian 内置阅读器中加载完成后重试。");
+  const blocks: Block[] = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    try {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      blocks.push(...pdfPageBlocks(tc.items ?? [], tc.styles ?? {}, p, blocks.length));
+    } catch {
+      // Keep the text from readable pages if one page cannot be extracted.
+    }
+  }
+  if (!blocks.length) throw new Error("该 PDF 没有可提取的文本（可能是扫描件）。");
+  return { blocks, digest: pdfDigest(await doc.getData()) };
+}
+
 export function pdfGoToPage(view: any, page: number) {
-  const pv = pdfViewerOf(view);
-  try { if (pv) pv.currentPageNumber = page; } catch (e) {}
+  const viewer = pdfViewerOf(view);
+  if (viewer?.pdfDocument) viewer.currentPageNumber = page;
 }

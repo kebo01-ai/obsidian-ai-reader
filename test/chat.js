@@ -1,0 +1,234 @@
+// Mount the real ItemView with Obsidian's element helpers and an offline provider.
+const assert = require("node:assert/strict");
+const {parseHTML, NodeFilter} = require("linkedom");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return {promise, resolve, reject};
+}
+
+module.exports = async function chatTests({AIReaderView, httpStreamLines, Persist}) {
+  const {document, HTMLElement} = parseHTML("<html><body></body></html>");
+  function create(tag, options = {}) {
+    const el = this.ownerDocument.createElement(tag);
+    if (typeof options === "string") options = {cls: options};
+    if (options.cls) el.className = options.cls;
+    if (options.text) el.textContent = options.text;
+    this.appendChild(el);
+    return el;
+  }
+  Object.assign(HTMLElement.prototype, {
+    createEl: create,
+    createDiv(o) { return create.call(this, "div", o); },
+    createSpan(o) { return create.call(this, "span", o); },
+    empty() { this.replaceChildren(); },
+    addClass(name) { this.classList.add(name); },
+    removeClass(name) { this.classList.remove(name); },
+    toggleClass(name, on) { this.classList.toggle(name, on); },
+    setText(text) { this.textContent = text; },
+    setAttr(name, val) { this.setAttribute(name, val); },
+  });
+  const old = Object.fromEntries(["document", "NodeFilter", "createDiv"].map(key => [key, globalThis[key]]));
+  Object.assign(globalThis, {document, NodeFilter, createDiv(cls) { const el = document.createElement("div"); el.className = cls; return el; }});
+  try {
+    const file = name => ({name: name + ".md", basename: name, path: name + ".md", stat: {mtime: 1}});
+    const a = file("Alpha"), b = file("Beta");
+    let active = a;
+    const plugin = {
+      settings: {apiKey: "fixture", model: "fixture"}, chatStore: new Map(), markdownBlocks: {get: async () => [{id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15}]},
+      drafts: new Map(), histSummary: new Map(), llm: {fmt: () => "chat", systemPrompt: text => text},
+      persist: {loadChat: async () => [], saveChat: async () => {}, loadBlocks: async () => [
+        {id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15},
+      ]},
+    };
+    const view = new AIReaderView({}, plugin);
+    view.contentEl = document.body.createDiv();
+    view.registerEvent = () => {};
+    const workspaceEvents = new Map();
+    view.app = {workspace: {on(name, listener) { workspaceEvents.set(name, listener); }, getActiveViewOfType: () => active && {file: active},
+      getMostRecentLeaf: () => null, iterateAllLeaves() {}}, vault: {on() {}}};
+    const el = selector => view.contentEl.querySelector(selector);
+    const type = text => { const input = el("textarea"); input.value = text; input.oninput(); };
+    const key = opts => {
+      const event = {key: "Enter", preventDefault() { this.handled = true; }, ...opts};
+      el("textarea").onkeydown(event);
+      return event.handled;
+    };
+    await view.onOpen();
+    // A floating host status bar may be added after the reader is opened.
+    const bar = document.body.createDiv("status-bar");
+    const dock = el(".air-dock");
+    const bounds = (left, top, width, height) => ({left, top, width, height, right: left + width, bottom: top + height});
+    let barBounds = bounds(420, 570, 380, 30);
+    bar.getBoundingClientRect = () => barBounds;
+    view.contentEl.getBoundingClientRect = () => bounds(500, 0, 300, 600);
+    Object.defineProperty(dock, "offsetHeight", {value: 100});
+    const win = document.defaultView;
+    const originalComputedStyle = win.getComputedStyle;
+    win.getComputedStyle = () => ({visibility: "visible"});
+    try {
+      const refreshLayout = workspaceEvents.get("layout-change");
+      const inset = () => dock.style.getPropertyValue("--air-status-inset") || "";
+      refreshLayout();
+      assert.equal(inset(), "30px");
+      barBounds = bounds(420, 546, 380, 54);
+      refreshLayout();
+      assert.equal(inset(), "54px");
+      for (const outside of [bounds(0, 570, 500, 30), bounds(420, 600, 380, 30)]) {
+        barBounds = outside;
+        refreshLayout();
+        assert.equal(inset(), "");
+      }
+      bar.remove();
+      refreshLayout();
+      assert.equal(inset(), "");
+    } finally {
+      if (originalComputedStyle) win.getComputedStyle = originalComputedStyle;
+      else delete win.getComputedStyle;
+    }
+    assert.equal(el(".air-source-name").textContent, "Alpha");
+    assert.equal(view.contentEl.querySelectorAll(".air-starter").length, 3);
+    assert.ok(el(".air-send").disabled);
+    type("为什么");
+    view.quoteIntoComposer("原文 A");
+    assert.equal(key({isComposing: true}), undefined);
+    assert.equal(key({keyCode: 229}), undefined);
+    assert.equal(key({shiftKey: true}), undefined);
+    assert.equal(el("textarea").value, "为什么");
+    active = b;
+    await view.refresh();
+    assert.equal(el("textarea").value, "");
+    assert.ok(el(".air-quote").hidden);
+    type("Beta draft");
+    active = a;
+    await view.refresh();
+    assert.equal(el("textarea").value, "为什么");
+    assert.equal(el(".air-quote span").textContent, "原文 A");
+
+    plugin.settings.apiKey = "";
+    key({});
+    assert.equal(el("textarea").value, "为什么");
+    plugin.settings.apiKey = "fixture";
+    const turn = deferred();
+    let request, abort;
+    plugin.llm.streamAnswer = async (messages, _tools, delta, _stop, _meta, signal) => {
+      request = messages; abort = signal; delta("一部分"); return turn.promise;
+    };
+    assert.ok(key({}));
+    await tick();
+    assert.match(request.at(-1).content, /原文 A[\s\S]*为什么/);
+    type("下一问");
+    key({});
+    assert.equal(el("textarea").value, "下一问");
+    el(".air-send").click();
+    assert.ok(abort.aborted);
+    turn.reject(new Error("stream aborted"));
+    await tick();
+    const hist = plugin.chatStore.get(a.path);
+    assert.equal(hist.length, 2);
+    assert.match(hist.at(-1).content, /一部分[\s\S]*已停止/);
+
+    plugin.llm.streamAnswer = async () => { throw new Error("offline"); };
+    el(".air-regen").click();
+    await tick();
+    assert.equal(hist.length, 2);
+    assert.match(el(".air-msg-assistant .air-bubble").textContent, /一部分/);
+    plugin.llm.streamAnswer = async () => ({text: "新回答", calls: []});
+    el(".air-regen").click();
+    await tick();
+    assert.equal(hist.length, 2);
+    assert.equal(hist[1].content, "新回答");
+    assert.equal(view.contentEl.querySelectorAll(".air-msg-assistant").length, 1);
+
+    const oldTurn = deferred(), newTurn = deferred();
+    plugin.llm.streamAnswer = () => oldTurn.promise;
+    const sendingA = view.send("Alpha in flight");
+    await tick();
+    active = b;
+    await view.refresh();
+    assert.equal(el("textarea").value, "Beta draft");
+    plugin.llm.streamAnswer = () => newTurn.promise;
+    const sendingB = view.send("Beta in flight");
+    await tick();
+    oldTurn.resolve({text: "过期", calls: []});
+    await sendingA;
+    assert.ok(view.streaming);
+    assert.doesNotMatch(view.contentEl.textContent, /过期/);
+    newTurn.resolve({text: "Beta answer", calls: []});
+    await sendingB;
+    assert.equal(plugin.chatStore.get(b.path).at(-1).content, "Beta answer");
+    assert.equal(hist.length, 2);
+
+    for (let i = 0; i < 22; i++) hist.push({role: i % 2 ? "assistant" : "user", content: String(i)});
+    active = a;
+    plugin.llm.callLLM = async () => "早期摘要";
+    await view.refresh();
+    await view.send("长对话之后");
+    assert.equal(hist.length, 26);
+    assert.equal(hist[0].role, "user");
+    active = b;
+    await view.refresh();
+    const pendingRenders = deferred();
+    let startedRenders = 0, unloadedRenders = 0;
+    globalThis.fixtureMarkdownRender = async (path, owner) => {
+      if (path !== a.path) return;
+      startedRenders++;
+      owner.unload = () => { unloadedRenders++; };
+      await pendingRenders.promise;
+    };
+    try {
+      active = a;
+      const restoring = view.refresh();
+      await tick();
+      assert.equal(startedRenders, 4);
+      active = b;
+      await view.refresh();
+      assert.equal(unloadedRenders, 4);
+      pendingRenders.resolve();
+      await restoring;
+      assert.equal(startedRenders, 4);
+    } finally {
+      pendingRenders.resolve();
+      delete globalThis.fixtureMarkdownRender;
+    }
+    await view.onClose();
+    const writes = [];
+    const firstWrite = deferred();
+    const persistence = new Persist({vault: {configDir: ".obsidian", adapter: {
+      exists: async () => true,
+      write: async (_path, data) => {
+        if (!writes.length) await firstWrite.promise;
+        writes.push(JSON.parse(data).messages.length);
+      },
+    }}}, "fixture");
+    const saving = persistence.saveChat("A", hist);
+    const clearing = persistence.saveChat("A", []);
+    await tick();
+    firstWrite.resolve();
+    await Promise.all([saving, clearing]);
+    assert.deepEqual(writes, [26, 0]);
+
+    // Stop before the provider sends even its first chunk.
+    const received = deferred();
+    const http = require("node:http");
+    const server = http.createServer(() => received.resolve());
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const controller = new AbortController();
+      const response = httpStreamLines("http://127.0.0.1:" + server.address().port, {}, "{}", () => {}, () => false, 2000, controller.signal);
+      await received.promise;
+      controller.abort();
+      await assert.rejects(response, /abort/i);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+    console.log("Chat DOM interactions OK");
+  } finally {
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+};

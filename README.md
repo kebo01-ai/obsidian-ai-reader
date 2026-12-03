@@ -1,14 +1,12 @@
-# AI Reader for Obsidian
+# AI Reader for Obsidian — unified workspace plugin
 
-Read papers with an AI assistant inside Obsidian. A chat panel sits in the
-sidebar, grounded in the note (or PDF) you're reading — answers cite the source,
-and a click on any citation badge jumps back to that line.
+AI Reader is a self-maintained, unified Obsidian plugin with the final plugin ID `ai-reader`. It combines the AI reading workflow with the Make.md workspace, Spaces, navigator, and structured views in one installation. A chat panel sits in the sidebar, grounded in the note (or PDF) you're reading — answers cite the source, and a click on any citation badge jumps back to that line.
 
-This is an Obsidian port of [AI Reader for Zotero](https://github.com/dongZheX/zotero-ai-reader).
-Zotero's document is a PDF with page coordinates; Obsidian's is a Markdown note,
-so the same interaction concepts are re-grounded on Markdown.
+## Unified workspace features
 
-**English** · [中文](README.zh-CN.md)
+The Make.md workspace is vendored into this repository and maintained as part of `ai-reader`: Spaces, the navigator, MDB/HTML/MKit viewers, context panels, flow views, and the associated indexing/cache layer are bundled into the same plugin lifecycle. Workspace settings are stored under the installed plugin directory. On first load, an existing Make.md configuration supplies the workspace preferences. The index reads the existing `.makemd` caches and per-space files directly. Startup does not require or migrate a legacy `make-md/Spaces.mdb`. The old AI Reader settings and chat cache remain readable as a migration fallback. A desktop installation can keep provider settings outside the vault by placing a symlink named `reader-settings.local.json` in the `ai-reader` plugin directory, pointing to its private provider settings JSON file.
+
+The plugin is currently desktop-only because AI Reader streaming uses Node HTTP.
 
 ## What it is
 
@@ -36,20 +34,22 @@ grounded in the actual document. Two things make it more than a chat box:
 | **Selection popup** | Select text in the editor to quote it to the sidebar, explain it (streaming, grounded), or translate it — plus right-click menu entries. |
 | **Your notes as context** | Reads your existing `==highlights==` / `<mark>` / `%%comments%%` so you can ask "summarize my highlights". |
 | **Persistence** | Conversation history is saved per note and restored next time. Save a conversation as a sibling note. |
-| **PDF (secondary)** | Open a PDF in Obsidian's reader for text-only Q&A with page-jump citations. No write-back (Obsidian has no PDF annotation API). |
+| **PDF (secondary)** | Open a text PDF in Obsidian’s reader for Q&A, page-jump citations, and native highlights with optional comments. PDF++ can interact with the resulting annotations. |
 | **Provider-agnostic** | OpenAI `chat/completions`, OpenAI `responses`, Anthropic `messages`. Works with compatible gateways (DeepSeek, Moonshot, local Ollama / vLLM, …). |
 
 ## Install (manual)
 
 ```bash
-git clone https://github.com/dongZheX/obsidian-ai-reader
-cd obsidian-ai-reader && npm install && npm run build
-npm run deploy   # COPIES manifest.json/main.js/styles.css into the vault plugin dir
-# (copy, not symlink — Obsidian doesn't discover symlinked plugin folders)
+git clone https://github.com/kebo01-ai/obsidian-ai-reader
+cd obsidian-ai-reader
+npm ci
+npm run build
+npm run deploy
 ```
 
-Enable **AI Reader** under Settings → Community plugins, then reload. Desktop
-only (streaming uses Node).
+Deployment uses the single existing vault in Obsidian’s desktop registry. With multiple vaults, select one with `npm run deploy -- --vault "/path/to/vault"`. For a custom Obsidian configuration directory, pass the full plugin directory with `npm run deploy -- "/path/to/vault/.custom-config/plugins/ai-reader"`. The installer copies `main.js`, `styles.css`, and `manifest.json`.
+
+Enable **AI Reader** under Settings → Community plugins, or reload the plugin to use an updated build.
 
 ## Configure
 
@@ -72,11 +72,25 @@ Use **Test connection** to check the setup.
 ## Usage
 
 1. Open a note (or PDF). Click the ribbon **bot** icon or run "打开 AI Reader 面板".
-2. Click **总结全文**, or type a question. Citations `L<n>` scroll + flash.
-3. Click **应用划线 / 应用批注** to write a highlight into the note.
+2. Choose a starter question or type your own. Enter sends and Shift+Enter inserts a line break. Click a citation to select its passage.
+3. Click **应用划线 / 应用批注** to write a highlight into the note or PDF.
 4. Select text → popup / right-click for **问 AI / 解释 / 翻译**.
-5. **✨ 通读并标注** to auto-annotate the whole note (one-click undo).
-6. **存为笔记** to save the conversation to a sibling note.
+5. Open **阅读工具和快捷提问** beside the model selector for **总结全文** or **通读并标注全文**.
+6. Open **对话选项 → 将对话存为笔记** to save the conversation to a sibling note.
+7. In a Markdown editor, run **插入目录（当前章节）** or **插入目录（仅下一层标题）** to insert links to the headings below the cursor.
+8. Select text and choose **选色高亮** from the editor menu, or run a color command directly. To erase a manual highlight, place the cursor inside it and run **移除手动高亮**. Both tools work offline.
+
+Run **插入或转换提示块** or use the editor context menu to wrap selected lines in a native Obsidian callout. On a callout header the command changes its type while preserving the title and fold state. **管理提示块样式** assigns a color and icon to a built-in or custom type.
+
+Right-click an image in a note or an image file in the vault to copy its source link or Markdown embed. Local attachments use an Obsidian link and can open in a new tab. Remote images retain their original URL.
+
+With the cursor inside a Markdown table, use **整理当前 Markdown 表格**, sort by the current column, or move the active row or column. Formatting uses the MIT-licensed Advanced Tables engine. **查找库中未完成待办** searches indexed unchecked items and opens the selected line. **浮窗编辑本文引用的笔记** opens a linked Markdown note in an editable Obsidian window.
+
+For a local PNG or JPEG, **保存压缩的 WebP 副本** saves a smaller static copy beside the original (quality 85%, up to 4096 px on the long edge). Existing attachments and embeds keep their paths.
+
+Existing `cardlink` blocks render directly. Use **粘贴为链接卡片** or **将网址转换为链接卡片** in a Markdown editor to create cards. AI Reader imports the original plugins’ display and paste preferences on first use.
+
+Click the ribbon **house** or run **回到首页** to return to the vault homepage. AI Reader reuses an open tab when possible. By default it follows Obsidian’s specific startup file, falling back to `Home.md`. **将当前文件或空间设为首页** sets a workspace override for the shortcut. Choose the startup file in Obsidian’s **Files and links** settings.
 
 ## How it works
 
@@ -94,9 +108,16 @@ active note → parseMarkdownBlocks → blocks with line + char offsets → [B<i
 
 ```bash
 npm run build     # tsc --noEmit + esbuild → main.js
-node test/sim.js  # headless logic tests → ALL OK
+npm test          # reader, workspace, annotation and deployment tests
+node test/bench-reader.js  # local retrieval and formula benchmarks using the test bundle
 ```
 
 ## License
 
-[Apache License 2.0](LICENSE)
+The reading workflow originated in AI Reader for Zotero. The project uses the [Apache License 2.0](LICENSE). The bundled Make.md sources retain their [MIT license](THIRD_PARTY_LICENSES/MAKE-MD-MIT.txt).
+
+The editor command **插入表情** inserts Unicode. The optional Twitter Emoji rendering uses [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter and contributors under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+### Editing Toolbar
+
+AI Reader hosts the editable toolbar from [Editing Toolbar 4.1.14](https://github.com/PKM-er/obsidian-editing-toolbar/tree/5fdb0fe04e646a2eb18e7e065fe4273f5715aca7). Its locally maintained sources and MPL-2.0 license are in `vendor/editing-toolbar/`. Open **AI Reader · 编辑工具栏** in Settings to change buttons, positions, or shortcuts. Existing `editing-toolbar:…` command IDs and the toolbar's provider settings remain compatible. The first load imports the standalone plugin's data when the host has no `editing-toolbar.json`. An enabled standalone copy takes precedence until the next AI Reader load after disabling it.

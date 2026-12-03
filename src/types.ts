@@ -29,6 +29,8 @@ export type BlockType = "heading" | "paragraph" | "table" | "image" | "math" | "
 // A unit of the source document. For Markdown, `startOffset`/`endOffset` are
 // character offsets into the full document text (what we wrap when annotating),
 // and `line` is the 0-based line for scroll-to. For PDF, only `page` is set.
+export type PdfQuad = [number, number, number, number, number, number, number, number];
+
 export interface Block {
   id: number;
   type: BlockType;
@@ -39,6 +41,7 @@ export interface Block {
   endOffset?: number;
   src?: string;        // image blocks: embedded image reference
   page?: number;       // PDF: 1-based page number
+  pdfQuads?: PdfQuad[];
   pageLabel: string;   // display label ("?" when unknown)
 }
 

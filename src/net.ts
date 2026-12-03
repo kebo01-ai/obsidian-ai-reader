@@ -62,7 +62,8 @@ export function httpStreamLines(
   body: string,
   onLine: (line: string) => void,
   shouldStop: () => boolean,
-  timeoutMs = 120000
+  timeoutMs = 120000,
+  signal?: AbortSignal
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let mod: any, u: any;
@@ -74,7 +75,7 @@ export function httpStreamLines(
       return;
     }
     const opts = {
-      method: "POST",
+      method: "POST", signal,
       hostname: u.hostname,
       port: u.port || (u.protocol === "http:" ? 80 : 443),
       path: u.pathname + u.search,
@@ -89,9 +90,8 @@ export function httpStreamLines(
       let handlerErr: any = null;
       res.on("data", (chunk: string) => {
         if (handlerErr) return;
-        if (shouldStop()) { try { req.destroy(); } catch (e) {} return; }
-        raw += chunk;
-        if (!ok) return; // collect the full error body, surface it on end
+        if (shouldStop()) { req.destroy(); resolve(); return; }
+        if (!ok) { raw = (raw + chunk).slice(0, 1200); return; } // collect the full error body, surface it on end
         buf += chunk;
         try {
           let nl: number;

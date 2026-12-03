@@ -2,7 +2,7 @@
  * tool-dispatch (list_sections / read_section / list_figures / view_figure /
  * highlight / finish) are platform-agnostic; the two side-effecting tools
  * (highlight, view_figure) are injected via ToolCtx so this module stays pure. */
-import { ApiFormat, Block, Section } from "./types";
+import { ApiFormat, AppliedAnnotation, Block, Section } from "./types";
 import { figKind } from "./source";
 import { CATEGORY_LABELS, colorForCategory } from "./annotate";
 import { urlHost } from "./websearch";
@@ -21,7 +21,7 @@ export interface ToolCtx {
   sections: Section[];
   byId: Map<number, Block>;
   blocks: Block[];
-  run: { keys: string[]; applied: any[] };
+  run: { keys: string[]; applied: AppliedAnnotation[] };
   tally: Record<string, number>;
   reads: number;
   // platform ops:
@@ -34,11 +34,11 @@ export interface ToolCtx {
 
 // `opts.serper` gates web_search (only offered when a Serper key is set, so the
 // model doesn't waste turns on a tool it can't use). web_fetch is always on.
-export function agentTools(opts?: { serper?: boolean }) {
+export function agentTools(opts?: { serper?: boolean; highlight?: boolean }) {
   const T: any[] = [
     { name: "list_sections", description: "列出文档的章节大纲（标题、位置、句子数）。先调用它了解结构。", parameters: { type: "object", properties: {}, required: [] } },
     { name: "read_section", description: "读取某一章节的全部句子，返回每句的 id、位置、文本。index 来自 list_sections。", parameters: { type: "object", properties: { index: { type: "integer", description: "章节序号" } }, required: ["index"] } },
-    { name: "highlight", description: "在笔记里高亮某一句并加一句话批注。id 必须来自 read_section 返回的 id。", parameters: { type: "object", properties: { id: { type: "integer" }, category: { type: "string", enum: ["contribution", "method", "result", "limitation", "keyterm"] }, reason: { type: "string", description: "一句话理由（作为批注）" } }, required: ["id", "category"] } },
+    { name: "highlight", description: "在文档里高亮某一句并加一句话批注。id 必须来自 read_section 返回的 id。", parameters: { type: "object", properties: { id: { type: "integer" }, category: { type: "string", enum: ["contribution", "method", "result", "limitation", "keyterm"] }, reason: { type: "string", description: "一句话理由（作为批注）" } }, required: ["id", "category"] } },
     { name: "list_figures", description: "列出文档中的图/表（id、位置、标题）。想看某张图就先用它找到 id。", parameters: { type: "object", properties: {}, required: [] } },
     { name: "view_figure", description: "查看某张图/表的视觉内容：用多模态模型识读，返回图的文字描述。id 来自 list_figures。", parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] } },
   ];
@@ -47,10 +47,10 @@ export function agentTools(opts?: { serper?: boolean }) {
   }
   T.push({ name: "web_fetch", description: "抓取某个网页 URL 并返回其正文文本（已去除导航/脚本）。常配合 web_search 使用：先搜索拿到链接，再抓取需要细读的页面。", parameters: { type: "object", properties: { url: { type: "string", description: "http(s) 网址" } }, required: ["url"] } });
   T.push({ name: "finish", description: "读完并标注完后调用，结束。", parameters: { type: "object", properties: { note: { type: "string" } }, required: [] } });
-  return T;
+  return opts?.highlight === false ? T.filter((t) => t.name !== "highlight") : T;
 }
 
-export function toolSchemas(fmt: ApiFormat, opts?: { serper?: boolean }) {
+export function toolSchemas(fmt: ApiFormat, opts?: { serper?: boolean; highlight?: boolean }) {
   const T = agentTools(opts);
   if (fmt === "anthropic") return T.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (fmt === "responses") return T.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
@@ -77,7 +77,12 @@ export async function execTool(c: ToolCtx, call: { name: string; args: any }): P
     const b = c.byId.get(args.id);
     if (!b) return { output: JSON.stringify({ error: "no such sentence id " + args.id }), render: { label: "高亮", brief: "id " + args.id, outcome: "✕ 无此句" } };
     const cat = args.category || "keyterm";
-    const r = await c.highlight(b, cat, args.reason || "");
+    let r: Awaited<ReturnType<ToolCtx["highlight"]>>;
+    try { r = await c.highlight(b, cat, args.reason || ""); }
+    catch (e: any) {
+      const message = String(e.message || e);
+      return { output: JSON.stringify({ error: message }), render: { label: "高亮", cat, brief: locLabel(b), outcome: "✕ " + message } };
+    }
     if (!r) return { output: JSON.stringify({ ok: true, note: "already highlighted" }), render: { label: "高亮", cat, brief: (CATEGORY_LABELS[cat] || cat), outcome: "· 已存在", jumpId: b.id } };
     c.run.keys.push(r.uid);
     c.run.applied.push({ uid: r.uid, category: cat, blockId: b.id, pageLabel: b.pageLabel, comment: args.reason || "", color: colorForCategory(cat) });

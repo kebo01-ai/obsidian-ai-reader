@@ -1,20 +1,31 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import { httpText } from "./net";
-import type AIReaderPlugin from "./main";
+import type AIReaderPlugin from "./ai-reader/plugin";
 
 export class AIReaderSettingTab extends PluginSettingTab {
-  constructor(app: App, private plugin: AIReaderPlugin) { super(app, plugin); }
+  constructor(app: App, private plugin: AIReaderPlugin) { super(app, plugin.host); }
 
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
     const s = this.plugin.settings;
-    const save = () => this.plugin.saveSettings();
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const save = () => {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => { saveTimer = null; void this.plugin.saveSettings(); }, 300);
+    };
 
+    containerEl.addClass("air-settings");
     containerEl.createEl("h2", { text: "AI Reader" });
+    const section = (name: string) => {
+      const group = containerEl.createEl("section", {cls: "air-settings-section"});
+      group.createEl("h3", {text: name});
+      return group;
+    };
+    const connection = section("模型连接");
 
-    new Setting(containerEl)
-      .setName("API format").setDesc("chat-completions / responses / anthropic")
+    new Setting(connection)
+      .setName("接口格式").setDesc("chat-completions / responses / anthropic")
       .addDropdown((d) => d
         .addOption("chat", "OpenAI /chat/completions")
         .addOption("responses", "OpenAI /responses")
@@ -22,50 +33,62 @@ export class AIReaderSettingTab extends PluginSettingTab {
         .setValue(s.apiFormat)
         .onChange(async (v) => { s.apiFormat = v as any; await save(); }));
 
-    new Setting(containerEl)
-      .setName("Base URL").setDesc("根端点；裸域名会补 /v1，http 会升级为 https")
+    new Setting(connection)
+      .setName("服务地址").setDesc("仅填域名时自动补全 /v1 并使用 HTTPS")
       .addText((t) => t.setPlaceholder("https://api.openai.com/v1").setValue(s.baseURL)
         .onChange(async (v) => { s.baseURL = v.trim(); await save(); }));
 
-    new Setting(containerEl)
-      .setName("API Key")
+    new Setting(connection)
+      .setName("API 密钥")
       .addText((t) => { t.setValue(s.apiKey).onChange(async (v) => { s.apiKey = v.trim(); await save(); }); t.inputEl.type = "password"; });
 
-    new Setting(containerEl)
-      .setName("Model")
+    new Setting(connection)
+      .setName("模型")
       .addText((t) => t.setPlaceholder("gpt-4o-mini").setValue(s.model)
         .onChange(async (v) => { s.model = v.trim(); await save(); }));
 
-    new Setting(containerEl)
-      .setName("Output language").setDesc("回复语言")
-      .addDropdown((d) => d.addOption("中文", "中文").addOption("English", "English").addOption("日本語", "日本語")
-        .setValue(s.language).onChange(async (v) => { s.language = v; await save(); }));
-
-    new Setting(containerEl)
-      .setName("Temperature")
-      .addText((t) => t.setValue(String(s.temperature)).onChange(async (v) => { s.temperature = v.trim(); await save(); }));
-
-    new Setting(containerEl)
-      .setName("Max characters sent").setDesc("注入正文的字符上限")
-      .addText((t) => t.setValue(String(s.maxChars)).onChange(async (v) => { const n = parseInt(v, 10); s.maxChars = isNaN(n) ? 60000 : n; await save(); }));
-
-    new Setting(containerEl)
-      .setName("Max output tokens").setDesc("0 = 不限制（避免摘要被截断）")
-      .addText((t) => t.setValue(String(s.maxTokens)).onChange(async (v) => { const n = parseInt(v, 10); s.maxTokens = isNaN(n) ? 0 : n; await save(); }));
-
-    new Setting(containerEl)
-      .setName("Serper API Key").setDesc("web search 用（serper.dev）。留空则只有 web_fetch，没有 web_search。")
-      .addText((t) => { t.setPlaceholder("serper.dev — web_search 必填").setValue(s.serperKey).onChange(async (v) => { s.serperKey = v.trim(); await save(); }); t.inputEl.type = "password"; });
-
-    const test = new Setting(containerEl).setName("Test connection");
+    const test = new Setting(connection).setName("连接状态");
     const result = test.descEl.createSpan({ text: "" });
-    test.addButton((b) => b.setButtonText("Test").onClick(async () => {
+    test.addButton((b) => b.setButtonText("测试连接").onClick(async () => {
       result.setText("…"); result.style.color = "";
       try {
         const txt = await this.runTest();
         result.setText(txt); result.style.color = "var(--text-success)";
       } catch (e: any) { result.setText(String(e.message || e)); result.style.color = "var(--text-error)"; }
     }));
+
+    const reading = section("回答与上下文");
+    new Setting(reading)
+      .setName("回答语言").setDesc("用于 AI 回答和选文翻译")
+      .addDropdown((d) => d.addOption("中文", "中文").addOption("English", "English").addOption("日本語", "日本語")
+        .setValue(s.language).onChange(async (v) => { s.language = v; await save(); }));
+
+    new Setting(reading)
+      .setName("采样温度")
+      .addText((t) => t.setValue(String(s.temperature)).onChange(async (v) => { s.temperature = v.trim(); await save(); }));
+
+    new Setting(reading)
+      .setName("上下文字符上限").setDesc("注入正文的字符上限")
+      .addText((t) => t.setValue(String(s.maxChars)).onChange(async (v) => { const n = parseInt(v, 10); s.maxChars = isNaN(n) ? 60000 : n; await save(); }));
+
+    new Setting(reading)
+      .setName("回答长度上限（token）").setDesc("填 0 采用服务端默认上限")
+      .addText((t) => t.setValue(String(s.maxTokens)).onChange(async (v) => { const n = parseInt(v, 10); s.maxTokens = isNaN(n) ? 0 : n; await save(); }));
+
+    new Setting(reading)
+      .setName("联网搜索密钥").setDesc("使用 Serper 搜索网页时填写。")
+      .addText((t) => { t.setPlaceholder("serper.dev — web_search 必填").setValue(s.serperKey).onChange(async (v) => { s.serperKey = v.trim(); await save(); }); t.inputEl.type = "password"; });
+
+    const editing = section("编辑工具");
+    const prefs = this.plugin.editorPreferences;
+    for (const [key, name] of [
+      ["twitterEmoji", "在阅读视图和表情选择器中显示 Twitter Emoji（通过 CDN 加载）"],
+      ["cardMenu", "在编辑器右键菜单中显示链接卡片操作"],
+      ["cardAutoPaste", "粘贴网址时自动生成链接卡片"],
+    ] as const) {
+      new Setting(editing).setName(name).addToggle(toggle => toggle.setValue(prefs[key])
+        .onChange(async value => { prefs[key] = value; await this.plugin.saveEditorPreferences(); }));
+    }
   }
 
   private async runTest(): Promise<string> {

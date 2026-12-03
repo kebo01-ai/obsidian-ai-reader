@@ -41,37 +41,76 @@ export function buildContextBounded(blocks: Block[], maxChars: number): string {
   return head.join("\n") + "\n\n…（中间内容略，可在对话中追问细节）…\n\n" + tail.join("\n") + figIndex(blocks);
 }
 
-// Query-relevant context via TF-IDF retrieval.
-export function buildRetrievedContext(blocks: Block[], query: string, maxChars: number): string {
-  const qtok = tokenize(query);
-  if (!qtok.length) return buildContext(blocks, maxChars);
-  const textBlocks = blocks.filter((b) => b.type !== "image" && b.type !== "math" && b.text);
-  const toks = textBlocks.map((b) => tokenize(b.text));
-  const df = new Map<string, number>();
-  for (const t of toks) for (const w of new Set(t)) df.set(w, (df.get(w) || 0) + 1);
-  const N = textBlocks.length || 1;
-  const qset = new Set(qtok);
-  const scored = textBlocks.map((b, i) => {
-    const tf = new Map<string, number>();
-    for (const w of toks[i]) if (qset.has(w)) tf.set(w, (tf.get(w) || 0) + 1);
-    let s = 0;
-    for (const w of qset) if (tf.has(w)) s += (tf.get(w) as number) * Math.log(1 + N / ((df.get(w) || 0) + 1));
-    return { id: b.id, s };
+// Block arrays represent document revisions. The index is released with its revision.
+type Posting = {position: number; count: number};
+const indexes = new WeakMap<Block[], {terms: Map<string, Posting[]>; documents: number; figures: string}>();
+
+function indexFor(blocks: Block[]) {
+  const cached = indexes.get(blocks);
+  if (cached) return cached;
+  const terms = new Map<string, Posting[]>();
+  let documents = 0;
+  blocks.forEach((block, position) => {
+    if (!block.text || block.type === "image" || block.type === "math") return;
+    documents++;
+    for (const word of tokenize(block.text)) {
+      let postings = terms.get(word);
+      if (!postings) terms.set(word, postings = []);
+      const last = postings[postings.length - 1];
+      if (last?.position === position) last.count++;
+      else postings.push({position, count: 1});
+    }
   });
-  const chosen = new Set<number>();
-  for (const b of blocks) if (b.type === "heading") chosen.add(b.id);
-  scored.sort((a, b) => b.s - a.s);
-  for (const { id, s } of scored) { if (s <= 0) break; chosen.add(id); }
-  let bodyHits = 0;
-  for (const b of blocks) if (chosen.has(b.id) && b.type !== "heading" && b.type !== "image" && b.type !== "math" && b.text) bodyHits++;
-  if (bodyHits < 5) return buildContextBounded(blocks, maxChars);
-  const lines: string[] = []; let total = 0;
-  for (const b of blocks) {
-    if (!chosen.has(b.id) || b.type === "image" || b.type === "math") continue;
-    const line = lineOf(b);
-    if (total + line.length > maxChars) break;
-    lines.push(line); total += line.length + 1;
+  const index = {terms, documents, figures: figIndex(blocks)};
+  indexes.set(blocks, index);
+  return index;
+}
+
+export function buildRetrievedContext(blocks: Block[], query: string, maxChars: number): string {
+  const words = new Set(tokenize(query));
+  if (!words.size) return buildContext(blocks, maxChars);
+  const index = indexFor(blocks);
+  const scores = new Map<number, number>();
+  for (const word of words) {
+    const postings = index.terms.get(word);
+    if (!postings) continue;
+    const weight = Math.log(1 + index.documents / (postings.length + 1));
+    for (const {position, count} of postings) scores.set(position, (scores.get(position) || 0) + count * weight);
   }
-  if (lines.length < 3) return buildContextBounded(blocks, maxChars);
-  return lines.join("\n") + figIndex(blocks);
+  if (!scores.size) return buildContextBounded(blocks, maxChars);
+
+  // Spend the budget in relevance order, then restore document order for reading.
+  const ranked = [...scores.keys()].sort((a,b) => scores.get(b) - scores.get(a) || a - b);
+  const chosen = new Map<number, string>();
+  let remaining = Math.max(0, maxChars);
+  const include = (position: number) => {
+    const b = blocks[position];
+    if (!b?.text || b.type === "image" || b.type === "math" || chosen.has(position)) return;
+    let line = lineOf(b);
+    const available = remaining - (chosen.size ? 1 : 0);
+    if (line.length > available) {
+      if (chosen.size || available <= line.length - b.text.length) return;
+      const prefix = line.slice(0, line.length - b.text.length);
+      const width = available - prefix.length;
+      const text = b.text.toLowerCase();
+      const match = [...words].filter(w => text.includes(w)).sort((a,b) =>
+        (index.terms.get(a)?.length ?? 0) - (index.terms.get(b)?.length ?? 0))[0];
+      const at = match ? text.indexOf(match) : 0;
+      const start = Math.max(0, Math.min(b.text.length - width + 1, at - Math.floor(width / 4)));
+      line = prefix + (start ? "…" + b.text.slice(start, start + width - 1) : b.text.slice(0, width - 1) + "…");
+    }
+    chosen.set(position, line);
+    remaining = available - line.length;
+  };
+  for (const position of ranked) {
+    include(position);
+    if (remaining <= 0) break;
+  }
+  for (const position of ranked) {
+    if (remaining <= 0) break;
+    include(position - 1);
+    include(position + 1);
+  }
+  const lines = [...chosen.keys()].sort((a,b) => a - b).map(pos => chosen.get(pos));
+  return lines.join("\n") + (index.figures.length <= remaining ? index.figures : "");
 }

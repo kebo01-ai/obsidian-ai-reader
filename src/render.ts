@@ -73,45 +73,54 @@ function swapPlaceholders(root: HTMLElement, tokens: Token[], ctx: RenderCtx) {
 }
 
 function appendToken(frag: DocumentFragment, tok: Token, byId: Map<number, Block>, ctx: RenderCtx) {
-  const doc = (ctx.component as any) && document;
+  const doc = (frag as any).ownerDocument || document;
   if (tok.kind === "cite") {
     let any = false;
     for (const id of tok.ids || []) {
       const b = byId.get(id);
       if (!b) continue;
-      if (any) frag.appendChild(document.createTextNode(" "));
-      const badge = document.createElement("a");
+      if (any) frag.appendChild(doc.createTextNode(" "));
+      const badge = doc.createElement("a");
       badge.className = "air-ref";
+      badge.setAttr("role", "button");
+      badge.setAttr("tabindex", "0");
       badge.textContent = locLabel(b);
       badge.onclick = (e) => { e.preventDefault(); ctx.onNavigate(b); };
+      badge.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ctx.onNavigate(b); } };
       if (ctx.onPreview) { badge.onmouseenter = (e) => ctx.onPreview!(b, e as MouseEvent); badge.onmouseleave = () => ctx.onPreviewOut && ctx.onPreviewOut(); }
       frag.appendChild(badge);
       any = true;
     }
-    if (!any) frag.appendChild(document.createTextNode("[B" + (tok.ids || []).join(",") + "]"));
+    if (!any) frag.appendChild(doc.createTextNode("[B" + (tok.ids || []).join(",") + "]"));
     return;
   }
   const b = byId.get(tok.id as number);
   if (!b) return;
-  if (tok.dir === "fig") { frag.appendChild(makeFigButton(b, ctx)); return; }
-  frag.appendChild(makeApplyButton(b, tok.dir as "hl" | "note", tok.comment || "", ctx));
+  if (tok.dir === "fig") { frag.appendChild(makeFigButton(b, ctx, doc)); return; }
+  frag.appendChild(makeApplyButton(b, tok.dir as "hl" | "note", tok.comment || "", ctx, doc));
 }
 
-function makeApplyButton(block: Block, kind: "hl" | "note", comment: string, ctx: RenderCtx): HTMLElement {
-  const btn = document.createElement("a");
+function makeApplyButton(block: Block, kind: "hl" | "note", comment: string, ctx: RenderCtx, doc: Document): HTMLElement {
+  const btn = doc.createElement("a");
   btn.className = "air-apply";
-  const base = (kind === "note" ? "✎ 应用批注 " : "✎ 应用划线 ") + locLabel(block);
+  btn.setAttr("role", "button");
+  btn.setAttr("tabindex", "0");
+  const base = (kind === "note" ? "应用批注 " : "应用划线 ") + locLabel(block);
   btn.textContent = base;
   btn.title = (comment ? comment + "\n\n" : "") + block.text.slice(0, 160);
   btn.onclick = (e) => { e.preventDefault(); ctx.onApply(block, kind, comment, btn); };
+  btn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); btn.click(); } };
   return btn;
 }
 
-function makeFigButton(block: Block, ctx: RenderCtx): HTMLElement {
-  const btn = document.createElement("a");
+function makeFigButton(block: Block, ctx: RenderCtx, doc: Document): HTMLElement {
+  const btn = doc.createElement("a");
   btn.className = "air-apply air-figbtn";
-  btn.textContent = "🔍 看图 " + locLabel(block);
+  btn.setAttr("role", "button");
+  btn.setAttr("tabindex", "0");
+  btn.textContent = "查看图表 " + locLabel(block);
   btn.title = "把该图交给多模态模型识图";
   btn.onclick = (e) => { e.preventDefault(); ctx.onFig(block); };
+  btn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ctx.onFig(block); } };
   return btn;
 }

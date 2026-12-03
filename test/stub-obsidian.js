@@ -2,9 +2,37 @@
  * plain Node for tests. Only members referenced at module-load time matter. */
 class Dummy {}
 module.exports = {
-  requestUrl: async () => ({ status: 200, text: "{}" }),
-  MarkdownRenderer: { render: async () => {} },
-  Component: Dummy,
+  Platform: {isMobile: false},
+  requestUrl: async options => globalThis.fixtureRequestUrl?.(options) ?? { status: 200, text: "{}" },
+  parseYaml: require("js-yaml").load,
+  ButtonComponent: class {
+    constructor(parent) { this.el = parent.createEl("button"); }
+    setIcon(name) { this.el.setAttribute("data-icon", name); return this; }
+    setClass(name) { this.el.classList.add(name); return this; }
+    setTooltip(text) { this.el.title = text; return this; }
+    onClick(callback) { this.el.onclick = callback; return this; }
+  },
+  MarkdownRenderer: { render: async (app, text, el, path, owner) => {
+    if (globalThis.fixtureMarkdownRender) await globalThis.fixtureMarkdownRender(path, owner);
+    el.textContent = text;
+  } },
+  setIcon: (el, icon) => { el.textContent = ""; el.setAttribute("data-icon", icon); },
+  SuggestModal: class {
+    constructor(app) { this.app = app; this.limit = 100; }
+    setPlaceholder() {}
+    open() { this.app.modal = this; }
+  },
+  stripHeadingForLink: s => s.replace(/[|#]/g, " "),
+  Modal: class {
+    constructor(app) {
+      this.app = app; this.modalEl = document.body.createDiv("modal");
+      this.titleEl = this.modalEl.createDiv("modal-title");
+      this.contentEl = this.modalEl.createDiv("modal-content");
+    }
+    open() { this.app.modal = this; this.onOpen(); }
+    close() { this.modalEl.remove(); }
+  },
+  Component: class { load() {} unload() {} },
   ItemView: Dummy,
   Plugin: Dummy,
   PluginSettingTab: Dummy,

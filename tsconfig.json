@@ -1,6 +1,45 @@
 {
   "compilerOptions": {
+    "jsx": "react",
     "baseUrl": ".",
+    "paths": {
+      "main": [
+        "src/main.ts"
+      ],
+      "adapters/*": [
+        "src/makemd/adapters/*"
+      ],
+      "basics/*": [
+        "src/makemd/basics/*"
+      ],
+      "commands": [
+        "src/makemd/commands.tsx"
+      ],
+      "core/*": [
+        "src/makemd/core/*"
+      ],
+      "css/*": [
+        "src/makemd/css/*"
+      ],
+      "schemas/*": [
+        "src/makemd/schemas/*"
+      ],
+      "shared/*": [
+        "src/makemd/shared/*"
+      ],
+      "sqljs/*": [
+        "src/makemd/adapters/mdb/db/sqljs/*"
+      ],
+      "utils/*": [
+        "src/makemd/utils/*"
+      ],
+      "makemd-core": [
+        "src/makemd/makemd-core.ts"
+      ],
+      "version": [
+        "src/makemd/version.ts"
+      ]
+    },
     "inlineSourceMap": true,
     "inlineSources": true,
     "module": "ESNext",
@@ -12,7 +51,16 @@
     "isolatedModules": true,
     "strictNullChecks": false,
     "skipLibCheck": true,
-    "lib": ["DOM", "ES2020", "ES2021.String"]
+    "lib": [
+      "DOM",
+      "ES2020",
+      "ES2021.String",
+      "ES2022"
+    ],
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true
   },
-  "include": ["src/**/*.ts"]
+  "include": [
+    "src/**/*.ts"
+  ]
 }

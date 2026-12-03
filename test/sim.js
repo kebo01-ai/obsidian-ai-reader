@@ -4,6 +4,7 @@
  * masking, and base-URL normalization. Prints "ALL OK" on success. */
 const esbuild = require("esbuild");
 const path = require("path");
+const { PDFDocument, PDFName, PDFHexString } = require("pdf-lib");
 
 let fails = 0;
 function ok(cond, msg) { if (!cond) { fails++; console.error("  ✗ " + msg); } else { console.log("  ✓ " + msg); } }
@@ -14,9 +15,41 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
     entryPoints: [path.join(__dirname, "entry.ts")],
     bundle: true, format: "cjs", platform: "node",
     outfile: path.join(__dirname, "_bundle.cjs"), logLevel: "silent",
+    external: ["pdf-lib"],
+    plugins: [{
+      name: "headless-worker",
+      setup(build) {
+        // The filesystem adapter also imports UI-heavy tag, frontmatter and menu modules.
+        // Stub only its host dependencies; exercise the real cache and event handlers.
+        const filesystemHost = new Set(["../utils/file", "../filetypes/frontmatter/fm",
+          "adapters/obsidian/utils/tags", "core/spaceManager/filesystemAdapter/filesystemAdapter"]);
+        build.onResolve({filter: /.*/}, args => {
+          if (args.importer.endsWith("/obsidian/filesystem/filesystem.ts") && filesystemHost.has(args.path)) {
+            return {path: args.path, namespace: "fixture-host"};
+          }
+        });
+        build.onLoad({filter: /.*/, namespace: "fixture-host"}, () => ({
+          contents: "module.exports = { getAllAbstractFilesInVault: app => app.vault.files, tFileToAFile: file => file }",
+        }));
+        build.onLoad({filter: /indexer\.worker\.ts$/}, () => ({
+          contents: "export default function Worker() { return new globalThis.Worker(); }",
+        }));
+      },
+    }],
     alias: { obsidian: path.join(__dirname, "stub-obsidian.js") },
   });
   const m = require("./_bundle.cjs");
+
+  await require("./workspace")(m, ok, eq);
+  await require("./homepage")(m);
+  await require("./editing-toolbar")(m);
+  await require("./chat")(m);
+  await require("./editor-media")(m);
+  await require("./callouts-and-images")(m);
+  await require("./consolidated-reading")(m);
+  await require("./local-reader-settings")(m);
+  await require("./reader-architecture")(m);
+  require("./editor-tools")(m.registerEditorTools);
 
   // ---- block extraction ----
   const md = [
@@ -55,6 +88,63 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   ok(sents.every((s) => s.text.length > 0), "no empty sentences");
   // short fragments / abbreviations merge back into one sentence (ported behavior)
   ok(m.splitSentences("Dr. Smith et al. showed X.").length === 1, "abbreviations merged, not over-split");
+
+  // ---- PDF write-back across the same line and a line break ----
+  const run = (str, x, y, hasEOL) => ({
+    str, transform: [10, 0, 0, 10, x, y], width: str.length * 5, height: 10,
+    dir: "ltr", fontName: "f", hasEOL,
+  });
+  const first = "The first sentence is long enough.";
+  const pdfBlocks = m.pdfPageBlocks([
+    run(first + " The other sentence starts", 30, 100, true),
+    run("on the next line and ends here.", 30, 88, false),
+  ], { f: { ascent: 0.8 } }, 2, 4);
+  eq(pdfBlocks.map((b) => [b.id, b.page, b.pdfQuads.length]), [[4, 2, 1], [5, 2, 2]],
+    "same-line sentences and a wrapped sentence keep their own PDF locations");
+  eq(pdfBlocks[0].pdfQuads[0], [30, 108, 30 + first.length * 5, 108, 30, 98, 30 + first.length * 5, 98],
+    "highlight stops before the next sentence");
+
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  const target = pdf.addPage();
+  target.node.addAnnot(pdf.context.register(pdf.context.obj({
+    Type: "Annot", Subtype: "Link", Rect: [5, 5, 10, 10],
+  })));
+  let fileBytes = (await pdf.save()).buffer;
+  let stamp = 1;
+  let writes = 0;
+  const stat = () => ({ type: "file", mtime: stamp, size: fileBytes.byteLength });
+  const file = { path: "fixture.pdf" };
+  const writer = new m.PdfAnnotator({
+    adapter: { stat: async () => stat() },
+    readBinary: async () => fileBytes,
+    modifyBinary: async (_file, bytes) => { fileBytes = bytes; stamp++; writes++; },
+  });
+  const ref = { file, digest: m.pdfDigest(fileBytes) };
+  const note = "批注：跨行引用";
+  const items = [{ block: pdfBlocks[0] }, { block: pdfBlocks[1], comment: note, category: "method" }];
+  const [[highlight], [comment]] = await Promise.all(items.map((item) => writer.apply(ref, [item])));
+  const reopen = async () => (await PDFDocument.load(fileBytes)).getPages();
+  const [page1, page2] = await reopen();
+  eq(page1.node.Annots()?.size() ?? 0, 0, "first page is untouched");
+  eq(page2.node.Annots().size(), 3, "concurrent writes preserve the existing annotation");
+  eq(page2.node.Annots().lookup(2).lookup(PDFName.of("Contents"), PDFHexString).decodeText(), note,
+    "PDF markup stores the Unicode comment after reopening");
+  eq(await writer.apply(ref, items), [], "reapplying the same markup does not duplicate it");
+  eq(writes, 2, "duplicates do not rewrite the PDF");
+  eq(await writer.remove(ref, [highlight.uid, comment.uid]), 2, "undo removes the two AI Reader annotations");
+  const existing = (await reopen())[1].node.Annots();
+  eq([existing.size(), String(existing.lookup(0).lookup(PDFName.of("Subtype")))], [1, "/Link"],
+    "undo preserves the pre-existing link");
+  eq((await writer.apply(ref, items)).length, 2, "redo restores both PDF annotations");
+  const external = await PDFDocument.load(fileBytes);
+  external.getPage(1).setSize(100, 100);
+  fileBytes = (await external.save()).buffer;
+  stamp++;
+  let rejected = false;
+  try { await writer.apply(ref, [{ ...items[0], comment: "Stale" }]); }
+  catch (e) { rejected = /已被其他操作修改/.test(e.message); }
+  ok(rejected, "rejects text coordinates after an external PDF change");
 
   // ---- sections ----
   const secs = m.buildSections(blocks);
@@ -112,6 +202,8 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   ok(vm[1].content[1].image_url.url.startsWith("data:image"), "openai vision uses image_url");
   const vma = L.buildVisionMessages("anthropic", "中文", "describe", "data:image/png;base64,AAA");
   ok(vma[1].content[1].source.data === "AAA", "anthropic vision uses base64 source");
+  const vmaJpg = L.buildVisionMessages("anthropic", "中文", "describe", "data:image/jpeg;base64,BBB");
+  ok(vmaJpg[1].content[1].source.media_type === "image/jpeg", "anthropic vision preserves image media type");
 
   // ---- token masking ----
   const { masked, tokens } = m.maskTokens("Key point [B1, B2] and highlight [[hl:B3]] see [[fig:B5]] and [[note:B7|why]].");

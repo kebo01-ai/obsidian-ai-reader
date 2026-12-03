@@ -190,7 +190,7 @@ export class LLM {
     return content;
   }
 
-  async callLLMStream(messages: ChatMessage[], onDelta: (d: string) => void, shouldStop?: () => boolean, meta?: UsageMeta): Promise<string> {
+  async callLLMStream(messages: ChatMessage[], onDelta: (d: string) => void, shouldStop?: () => boolean, meta?: UsageMeta, signal?: AbortSignal): Promise<string> {
     meta = meta || {};
     const fmt = this.fmt();
     let full = "";
@@ -205,12 +205,12 @@ export class LLM {
       this.captureUsage(meta!, j);
       const d = this.streamDelta(fmt, j);
       if (d) { full += d; onDelta(d); }
-    }, stop);
+    }, stop, undefined, signal);
     return full;
   }
 
   // Streamed turn that returns both the streamed text and any tool calls.
-  async streamAnswer(messages: ChatMessage[], tools: any[], onDelta: (d: string) => void, shouldStop: () => boolean, meta?: UsageMeta): Promise<StreamResult> {
+  async streamAnswer(messages: ChatMessage[], tools: any[], onDelta: (d: string) => void, shouldStop: () => boolean, meta?: UsageMeta, signal?: AbortSignal): Promise<StreamResult> {
     meta = meta || {};
     const fmt = this.fmt();
     let text = ""; const tc: Record<number, any> = {};
@@ -224,7 +224,7 @@ export class LLM {
       this.captureUsage(meta!, j);
       const d = this.streamDelta(fmt, j); if (d) { text += d; onDelta(d); }
       this.streamToolDelta(fmt, j, tc);
-    }, shouldStop);
+    }, shouldStop, undefined, signal);
     return { text, calls: this.finalizeToolCalls(tc) };
   }
 
@@ -253,8 +253,9 @@ export class LLM {
   buildVisionMessages(fmt: ApiFormat, lang: string, prompt: string, dataURI: string): ChatMessage[] {
     const sys: ChatMessage = { role: "system", content: "你是学术论文阅读助手，看图并用" + lang + "解读，简明准确。" };
     if (fmt === "anthropic") {
-      const b64 = dataURI.replace(/^data:image\/[a-z]+;base64,/, "");
-      return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image", source: { type: "base64", media_type: "image/png", data: b64 } }] }];
+      const match = dataURI.match(/^data:(image\/[a-z0-9.+-]+);base64,(.*)$/i);
+      if (!match) throw new Error("Anthropic 图像识读需要可下载的 base64 图片数据。");
+      return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image", source: { type: "base64", media_type: match[1].toLowerCase(), data: match[2] } }] }];
     }
     return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: dataURI } }] }];
   }
@@ -263,7 +264,7 @@ export class LLM {
     return "你是针对某一篇学术论文/笔记的阅读助手，用" + lang + "回答。正文按块给出，每块形如 [B<id> p<位置>] 文本。要求：\n" +
       "1) 回答必须基于给定正文；没涉及的就说没涉及。\n" +
       "2) 在每个关键论断后用 [B<id>] 标出依据的块（可多个），方便用户点回原文。\n" +
-      "3) 当用户要求划线/标注，或你认为某处值得高亮时，可输出指令：划线用 [[hl:<id>]]，加批注用 [[note:<id>|批注内容]]。这些会渲染成按钮由用户一键应用到笔记。\n" +
+      "3) 当用户要求划线/标注，或你认为某处值得高亮时，可输出指令：划线用 [[hl:<id>]]，加批注用 [[note:<id>|批注内容]]。这些会渲染成按钮由用户一键应用到文档。\n" +
       "4) 当用户想看某个图/表的视觉内容、或你需要看图才能准确解释时，输出 [[fig:<id>]]（id 为图/表块），会把该图交给多模态模型识图。\n" +
       "5) 若正文前附有【用户在笔记中的高亮与批注】，当用户问到『我的高亮/批注』时请优先结合这些内容回答。\n\n" +
       "正文内容：\n\n" + ctx;
