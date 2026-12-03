@@ -53,7 +53,7 @@
 .air-msg-user .air-bubble { max-width: 92%; border-radius: var(--mk-ui-radius-medium); padding: 9px 13px; background: var(--air-bubble); white-space: pre-wrap; }
 .air-msg-assistant .air-bubble { font-family: var(--font-text); font-size: calc(var(--font-text-size, 16px) * .94); line-height: 1.6; }
 .air-byline { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; font-weight: 550; color: var(--air-muted); }
-.air-streaming > .air-answer:not(.air-rich) { white-space: pre-wrap; }
+.air-stream-tail { white-space: pre-wrap; }
 .air-bubble.air-streaming::after { content: ""; display: inline-block; height: .9em; width: 2px; background: var(--air-accent); animation: air-blink 1s steps(2) infinite; }
 @keyframes air-blink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .air-bubble.air-streaming::after { animation: none; } }
@@ -116,7 +116,7 @@
 .air-trace details[open] > summary::before, .air-trace[open] > summary::before { transform: rotate(135deg); }
 .air-trace-summary { width: fit-content; padding: .25em .2em; }
 .air-trace summary:hover { color: var(--text-normal); }
-.air-trace-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.air-trace-count { flex: none; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .air-trace-body { margin: .25em 0 .5em .25em; padding-inline-start: .85em; border-inline-start: 1px solid var(--air-border); }
 .air-tool-header { min-width: 0; padding-block: .25em; }
 .air-trace button.air-tool-header { width: 100%; height: auto; border: 0; background: transparent; padding-inline: 0; color: inherit; font: inherit; text-align: start; }

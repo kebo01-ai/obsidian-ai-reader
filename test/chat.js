@@ -254,13 +254,42 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     const last = second.contentEl.querySelector(".air-msg:last-child");
     const trace = last.querySelector("details.air-trace");
     assert.ok(trace && !trace.hasAttribute("open"));
-    assert.equal(trace.querySelector(".air-trace-count").textContent, "2");
+    assert.equal(trace.querySelector(".air-trace-count").textContent, "2 步");
+    assert.match(trace.querySelector("summary").textContent, /列出章节、列出图表/);
     assert.deepEqual([...trace.querySelector(".air-trace-body").children].map(el =>
       el.matches(".air-rich") ? el.textContent : el.querySelector(".air-tool-name").textContent),
       ["先看模型架构。", "列出章节", "再看图表。", "列出图表"]);
     assert.deepEqual([...trace.querySelectorAll("strong")].map(el => el.textContent), ["模型架构", "图表"]);
     assert.equal(last.querySelector(".air-bubble > .air-rich .air-ref").textContent.length > 0, true);
     assert.equal(plugin.chatStore.get(plugin.conversations.lastId).at(-1).content, "## 结论\n\n最终回答 [B0]");
+    // Observe the same mounted ItemView before the provider resolves.
+    const stream = deferred();
+    let push;
+    plugin.llm.streamAnswer = async (_messages, _tools, delta) => { push = delta; return stream.promise; };
+    const pendingAnswer = second.send("边生成边读");
+    await tick();
+    const live = second.contentEl.querySelector(".air-msg:last-child .air-answer");
+    const scroller = second.contentEl.querySelector(".air-chat-msgs");
+    Object.defineProperties(scroller, {scrollHeight: {value: 900}, clientHeight: {value: 300}});
+    scroller.scrollTop = 100;
+    scroller.onscroll();
+    const first = "## 结构\n\n这是**第一段**。\n\n";
+    push(first + "后");
+    const heading = live.querySelector("h2");
+    assert.equal(heading.textContent, "结构");
+    assert.equal(live.querySelector("strong").textContent, "第一段");
+    push("半句");
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.equal(live.querySelector(".air-stream-tail").textContent, "后半句");
+    assert.equal(live.querySelector("h2"), heading);
+    assert.equal(scroller.scrollTop, 100);
+    second.contentEl.querySelector(".air-jump").click();
+    assert.equal(scroller.scrollTop, 900);
+    const sourceAnswer = first + "后半句";
+    stream.resolve({text: sourceAnswer, calls: []});
+    await pendingAnswer;
+    assert.equal(plugin.chatStore.get(plugin.conversations.lastId).at(-1).content, sourceAnswer);
+    assert.equal(live.querySelector(".air-stream-tail"), null);
     await second.onClose();
 
     // Stop before the provider sends even its first chunk.

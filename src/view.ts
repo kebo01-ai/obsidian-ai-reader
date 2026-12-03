@@ -2,6 +2,7 @@ import { Component, Menu, Modal, setIcon, ItemView, MarkdownView, Notice, reques
 import type AIReaderPlugin from "./ai-reader/plugin";
 import { Conversation } from "./ai-reader/conversations";
 import { ConversationPicker } from "./ai-reader/conversation-picker";
+import { StreamPreview } from "./ai-reader/stream-preview";
 import { watchComposerLayout } from "./ai-reader/composer-layout";
 import { AppliedAnnotation, Block, ChatMessage, Section } from "./types";
 import { buildSections, figKind, locLabel, hasLoc } from "./source";
@@ -724,16 +725,14 @@ export class AIReaderView extends ItemView {
       let full = "";
       const MAX_ROUNDS = deep ? 16 : 8;
       for (let round = 0; round < MAX_ROUNDS && !this.cancel; round++) {
-        let acc = "", lastR = 0;
         const turnEl = answerEl;
-        const res = await this.plugin.llm.streamAnswer(messages, tools, (d) => {
+        const preview = new StreamPreview(turnEl, controller.signal, () => this.scrollLatest());
+        const res = await this.plugin.llm.streamAnswer(messages, tools, delta => {
           if (stopped()) return;
-          acc += d; partial = acc;
-          const now = Date.now();
-          if (now - lastR > 90) { lastR = now; turnEl.setText(acc); this.scrollLatest(); }
-        }, stopped, meta, controller.signal);
+          partial += delta;
+          preview.push(delta);
+        }, stopped, meta, controller.signal).finally(() => preview.dispose());
         ensureCurrent();
-        turnEl.setText(res.text || "");
         if (res.calls && res.calls.length && !this.cancel) {
           this.plugin.llm.pushAssistantToolTurn(fmt, messages, { text: res.text, calls: res.calls });
           trace ??= this.createToolTrace(bubble);
@@ -850,12 +849,16 @@ export class AIReaderView extends ItemView {
 
   private createToolTrace(parent: HTMLElement) {
     const trace = parent.createEl("details", {cls: "air-trace"});
-    const summary = trace.createEl("summary", {cls: "air-trace-summary", text: "查阅过程"});
+    const summary = trace.createEl("summary", {cls: "air-trace-summary"});
+    const label = summary.createSpan({text: "查阅过程"});
+    const kinds = new Set<string>();
     const count = summary.createSpan("air-trace-count");
     const body = trace.createDiv("air-trace-body");
     let steps = 0;
     return {body, append: (r: ToolBlockSpec) => {
-      count.setText(String(++steps));
+      kinds.add(r.label);
+      label.setText([...kinds].slice(0, 2).join("、") + (kinds.size > 2 ? "等" : ""));
+      count.setText(++steps + " 步");
       const row = r.bodyText ? body.createEl("details") : body.createDiv();
       row.addClass("air-tool");
       const header = r.bodyText ? row.createEl("summary") :
