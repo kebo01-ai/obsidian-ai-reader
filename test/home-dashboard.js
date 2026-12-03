@@ -3,9 +3,26 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 
-module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin, localEndpoint, probeMcp, registerHomeDashboard, TFile}) => {
+module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin, localEndpoint, probeMcp, registerHomeDashboard, parseHomeWidget, serializeHomeWidget, prepareHomeWidgetEdit, PulseIndex, dayNumber, recentAtlasEntries, TFile}) => {
   const note = fs.readFileSync(path.join(__dirname,"../templates/research-home.md"),"utf8");
   runHomePreviewChecks(note);
+  assert.equal(parseHomeWidget("studio\n旧的格言").options.subtitle, "旧的格言");
+  const opts = {title: "项目 A: 研究", folder: "Research", atlas: false, pulse: false};
+  assert.deepEqual(parseHomeWidget(serializeHomeWidget("studio",opts)), {kind:"studio", options:opts});
+  assert.throws(() => parseHomeWidget("pulse\nfolder: ../Outside"));
+  const repeated = ["```ai-reader-home","pulse","```","","> > ```ai-reader-home","> > pulse","> > ```"].join("\r\n");
+  assert.throws(() => prepareHomeWidgetEdit(repeated,"pulse"));
+  const apply = prepareHomeWidgetEdit(repeated,"pulse",{lineStart:4,lineEnd:6});
+  assert.equal(apply(repeated,"pulse\nfolder: Lab"), repeated.replace("> > pulse","> > pulse\r\n> > folder: Lab"));
+  assert.throws(() => apply(repeated.replace("> > pulse","> > atlas"),"pulse\ntitle: Changed"));
+  const now = Date.now(), index = new PulseIndex();
+  const files = ["Lab/Nested/A.md","Lab2/B.md"].map(path => Object.assign(new TFile(),{path, extension:"md",basename:path,stat:{mtime:now}}));
+  files.forEach(file => index.updateNote(file));
+  index.setConversations(files.map((f,i) => ({id:String(i),updated:now+i,path:f.path})),"1");
+  const day = dayNumber(new Date(now)), stats=index.calendar(day,90,"Lab");
+  assert.deepEqual([stats.notes,stats.chats,index.resumeFor("Lab").id],[1,1,"0"]);
+  const atlasApp={workspace:{getActiveFile:()=>files[1],getLastOpenFiles:()=>files.map(f=>f.path)},vault:{getAbstractFileByPath:path=>files.find(f=>f.path===path)},metadataCache:{getFileCache:()=>null}};
+  assert.deepEqual(recentAtlasEntries(atlasApp, {}, "Lab").map(e=>e.path),[files[0].path]);
   const {pins, original} = readPins(note);
   assert.equal(pins.length,3);
   const replacement = [pins[2], validatePin("A [B] _(C)", "https://example.org/wiki/A_(B)")];

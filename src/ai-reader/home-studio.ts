@@ -4,11 +4,13 @@ import type { HomePulseSource } from "./home-pulse-source";
 import { HomeActivity } from "./home-activity";
 import { WorkbenchFilePicker } from "./workbench-tools";
 import { mountReadingAtlas } from "./reading-atlas";
+import { homeWidgetTitles, type HomeWidgetOptions } from "./home-widget-config";
 
 export class HomeStudio extends MarkdownRenderChild {
-  constructor(root: HTMLElement, private app: App, private home: TFile, private motto: string,
+  constructor(root: HTMLElement, private app: App, private home: TFile, private options: HomeWidgetOptions,
     private pulse: HomePulseSource, private getReader: () => AIReaderPlugin | undefined,
-    private openDocument: (file: TFile) => void, private openTools: () => void) { super(root); }
+    private openDocument: (file: TFile) => void, private openTools: () => void,
+    private edit: (parent: HTMLElement) => void) { super(root); }
 
   onload() {
     const root = this.containerEl;
@@ -16,8 +18,10 @@ export class HomeStudio extends MarkdownRenderChild {
     const panel = root.createDiv("air-studio");
     const header = panel.createEl("header", {cls: "air-studio-header"});
     const heading = header.createDiv("air-studio-heading");
-    heading.createEl("h1", {text: "知识工作台"});
-    if (this.motto) heading.createEl("p", {text: this.motto});
+    const title = heading.createDiv("air-studio-title");
+    title.createEl("h1", {text: this.options.title || homeWidgetTitles.studio});
+    this.edit(title);
+    if (this.options.subtitle) heading.createEl("p", {text: this.options.subtitle});
 
     const actions = heading.createDiv("air-studio-actions");
     const ask = actions.createEl("button", {cls: "air-studio-ask", attr: {type: "button"}});
@@ -29,8 +33,12 @@ export class HomeStudio extends MarkdownRenderChild {
     tools.createSpan({text: "工作台工具"});
     tools.onclick = this.openTools;
 
-    const atlas = header.createDiv("air-studio-atlas");
-    mountReadingAtlas(atlas, this.app, this.home, this);
-    this.addChild(new HomeActivity(panel.createDiv("air-studio-activity"), this.app, this.pulse, this.getReader));
+    const scope = {folder: this.options.folder};
+    if (this.options.atlas !== false) {
+      mountReadingAtlas(header.createDiv("air-studio-atlas"), this.app, this.home, this, scope);
+    } else header.addClass("air-studio-header-text");
+    if (this.options.pulse !== false) {
+      this.addChild(new HomeActivity(panel.createDiv("air-studio-activity"), this.app, this.pulse, this.getReader, scope));
+    }
   }
 }

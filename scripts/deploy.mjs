@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +57,72 @@ function install(source, dest, files) {
   console.log(`Installed ${basename(dest)} in ${dest}`);
 }
 
+const themeName = "Reading Atlas";
+const oldThemeName = "AI 工作台";
+
+function ownedManifest(directory, names, author) {
+  try {
+    if (!lstatSync(directory).isDirectory()) return;
+    const manifest = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8"));
+    if (manifest.author === author && names.includes(manifest.name)) return manifest;
+  } catch {
+    // Other themes, including incomplete installations, stay where they are.
+  }
+}
+
+function writeAtomic(path, content) {
+  const staging = mkdtempSync(join(dirname(path), ".install-"));
+  try {
+    const temp = join(staging, basename(path));
+    writeFileSync(temp, content);
+    renameSync(temp, path);
+  } finally {
+    rmSync(staging, {recursive: true, force: true});
+  }
+}
+
+function installTheme(config) {
+  const source = join(project, "themes", themeName);
+  const manifestText = readFileSync(join(source, "manifest.json"), "utf8");
+  const published = JSON.parse(manifestText);
+  const stylesheet = readFileSync(join(source, "theme.css"));
+  const digest = data => createHash("sha256").update(data).digest("hex");
+  const upstream = digest(stylesheet);
+  const legacy = join(config, "themes", oldThemeName);
+  const dest = join(config, "themes", themeName);
+  const old = ownedManifest(legacy, [oldThemeName], published.author);
+  // Also recognize a directory moved by an interrupted rename.
+  let current = ownedManifest(dest, [themeName, oldThemeName], published.author);
+  if (lstatSync(dest, {throwIfNoEntry: false}) && !current) {
+    throw new Error(`A different theme already occupies ${dest}. Choose a different folder for it before installing ${themeName}.`);
+  }
+  const appearancePath = join(config, "appearance.json");
+  const appearance = existsSync(appearancePath) && JSON.parse(readFileSync(appearancePath, "utf8"));
+  const switchSelection = appearance?.cssTheme === oldThemeName && (old || !existsSync(legacy));
+
+  if (old && !current) {
+    renameSync(legacy, dest);
+    current = old;
+  } else {
+    mkdirSync(dest, {recursive: true});
+  }
+  // A previous bundled hash distinguishes an upgrade from a locally edited stylesheet.
+  const stampPath = join(dest, ".upstream-css-sha256");
+  const previous = existsSync(stampPath) ? readFileSync(stampPath, "utf8").trim() : "";
+  const cssPath = join(dest, "theme.css");
+  const installed = existsSync(cssPath) ? digest(readFileSync(cssPath)) : "";
+  if (!installed || (installed !== upstream && installed === previous)) writeAtomic(cssPath, stylesheet);
+  else if (installed !== upstream) console.log(`Preserved local stylesheet in ${dest}`);
+  const hasExtraFields = Object.keys(current ?? {}).some(key => !Object.hasOwn(published, key));
+  writeAtomic(join(dest, "manifest.json"), hasExtraFields ? JSON.stringify({...current, ...published}, null, 2) + "\n" : manifestText);
+  writeAtomic(stampPath, upstream + "\n");
+  if (switchSelection) {
+    appearance.cssTheme = themeName;
+    writeAtomic(appearancePath, JSON.stringify(appearance, null, 2) + "\n");
+  }
+  console.log(`Installed ${themeName} in ${dest}`);
+}
+
 function deploy(args) {
   const mode = args.filter(x => x === "--theme-only" || x === "--with-theme");
   if (mode.length > 1) throw new Error(usage);
@@ -66,10 +133,7 @@ function deploy(args) {
     throw new Error(`Expected an existing vault configuration directory followed by plugins/${id}.`);
   }
   if (mode[0] !== "--theme-only") install(project, dest, ["main.js", "styles.css", "manifest.json"]);
-  if (mode.length) {
-    const theme = "AI 工作台";
-    install(join(project, "themes", theme), join(dirname(dirname(dest)), "themes", theme), ["theme.css", "manifest.json"]);
-  }
+  if (mode.length) installTheme(dirname(dirname(dest)));
 }
 
 try {

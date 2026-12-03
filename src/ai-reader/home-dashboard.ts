@@ -1,9 +1,12 @@
-import { App, MarkdownRenderChild, Modal, Notice, TFile, setIcon } from "obsidian";
+import { App, MarkdownRenderChild, type MarkdownPostProcessorContext, Modal, Notice, TFile, setIcon } from "obsidian";
 import type MakeMDPlugin from "../main";
 import { openWorkbenchTools } from "./workbench-tools";
 import { HomePulseSource } from "./home-pulse-source";
 import { HomeActivity } from "./home-activity";
 import { HomeStudio } from "./home-studio";
+import { mountReadingAtlas } from "./reading-atlas";
+import { parseHomeWidget } from "./home-widget-config";
+import { addHomeWidgetEditButton, prepareHomeWidgetEdit } from "./home-widget-editor";
 import { Pin, readPins, updatePins } from "./home-pins";
 import { openPrivateHome } from "./home-private";
 import { localEndpoint, probeMcp } from "./home-mcp";
@@ -15,7 +18,7 @@ function iconButton(parent: HTMLElement, icon: string, label: string) {
 }
 
 class PinsModal extends Modal {
-  constructor(app: App, private file: TFile, private original: string, private pins: Pin[]) { super(app); }
+  constructor(app: App, private pins: Pin[], private savePins: (pins: Pin[]) => Promise<unknown>) { super(app); }
 
   onOpen() {
     this.titleEl.setText("管理置顶网址");
@@ -56,7 +59,7 @@ class PinsModal extends Modal {
     save.onclick = async () => {
       save.disabled = true;
       try {
-        await this.app.vault.process(this.file, text => updatePins(text,this.original,this.pins));
+        await this.savePins(this.pins);
         this.close();
       } catch (e) { new Notice(e.message); }
       finally { save.disabled = false; }
@@ -64,14 +67,17 @@ class PinsModal extends Modal {
   }
 }
 
-function managePins(app: App, file: TFile) {
+function managePins(app: App, file: TFile, block?: {source: string; el: HTMLElement; ctx: MarkdownPostProcessorContext}) {
   void app.vault.read(file).then(text => {
-    const {original, pins} = readPins(text);
-    new PinsModal(app, file, original, pins).open();
+    const {original, pins} = readPins(block?.source ?? text);
+    const replace = block && prepareHomeWidgetEdit(text, block.source, block.ctx.getSectionInfo(block.el));
+    new PinsModal(app, pins, values => app.vault.process(file, current => replace
+      ? replace(current, updatePins(block.source, original, values))
+      : updatePins(current, original, values))).open();
   }).catch(error => new Notice(error.message));
 }
 
-function renderShortcuts(el: HTMLElement, source: string, app: App, file: TFile) {
+function renderShortcuts(el: HTMLElement, source: string, app: App, file: TFile, ctx: MarkdownPostProcessorContext) {
   el.empty();
   const nav = el.createEl("nav", {cls: "air-home-shortcuts", attr: {"aria-label": "常用网址"}});
   nav.createSpan({cls: "air-shortcuts-label", text: "常用网址"});
@@ -93,7 +99,7 @@ function renderShortcuts(el: HTMLElement, source: string, app: App, file: TFile)
   } catch (error) {
     nav.createSpan({text: error.message});
   }
-  iconButton(nav, "sliders-horizontal", "管理置顶网址").onclick = () => managePins(app, file);
+  iconButton(nav, "sliders-horizontal", "管理置顶网址").onclick = () => managePins(app, file, {source, el, ctx});
 }
 
 class EndpointModal extends Modal {
@@ -120,7 +126,7 @@ class HomeControls extends MarkdownRenderChild {
   private controller?: AbortController;
   private lastStatus!: HTMLElement;
   private refresh!: HTMLButtonElement;
-  constructor(el: HTMLElement, private app: App, private file: TFile, private desk: boolean) { super(el); }
+  constructor(el: HTMLElement, private app: App, private file: TFile, private mode: string) { super(el); }
 
   private endpoint(value?: string): string {
     const key = "ai-reader:home-mcp-endpoint";
@@ -137,12 +143,12 @@ class HomeControls extends MarkdownRenderChild {
     const root = this.containerEl;
     root.empty();
     root.addClass("air-home-controls");
-    if (this.desk) {
+    if (this.mode === "desk") {
       const privateFile = root.createEl("button", {cls: "air-home-manage"});
       setIcon(privateFile.createSpan(), "key-round");
       privateFile.createSpan({text: "密钥与配置"});
       privateFile.onclick = () => { void openPrivateHome(this.app); };
-    } else {
+    } else if (!this.mode) {
       const manage = root.createEl("button",{cls:"air-home-manage"});
       setIcon(manage.createSpan(),"sliders-horizontal");
       manage.createSpan({text:"管理置顶网址"});
@@ -190,8 +196,26 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
   plugin.registerMarkdownCodeBlockProcessor("ai-reader-home", (source, el, ctx) => {
     const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
     if (!(file instanceof TFile)) return;
-    const [mode, ...lines] = source.trim().split(/\r?\n/);
-    if (mode === "studio") {
+    const mode = source.trim();
+    if (mode.startsWith("<!-- ai-reader:pins -->")) {
+      renderShortcuts(el, source, plugin.app, file, ctx);
+      return;
+    }
+    if (!mode || mode === "desk" || mode === "mcp") {
+      ctx.addChild(new HomeControls(el, plugin.app, file, mode));
+      return;
+    }
+    let widget: ReturnType<typeof parseHomeWidget>;
+    try {
+      widget = parseHomeWidget(source);
+      if (!widget) throw new Error("无法识别首页小组件：" + mode.split("\n", 1)[0]);
+    } catch (error) {
+      el.createEl("p", {cls: "air-widget-error", text: error.message});
+      return;
+    }
+    const {kind, options} = widget;
+    const edit = (parent: HTMLElement) => addHomeWidgetEditButton(parent, plugin.app, file, ctx, source, kind, options, el);
+    if (kind === "studio") {
       const open = async (file: TFile) => {
         try {
           const reader = plugin.aiReader;
@@ -204,14 +228,17 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
           await reader.activateView(file);
         } catch { new Notice("打开 AI 对话失败，请重试。"); }
       };
-      ctx.addChild(new HomeStudio(el, plugin.app, file, lines.join(" "), pulse(),
-        () => plugin.aiReader, selected => void open(selected), () => openWorkbenchTools(plugin)));
-    } else if (mode === "pulse") {
-      ctx.addChild(new HomeActivity(el.createDiv("air-pulse-embed"), plugin.app, pulse(), () => plugin.aiReader));
-    } else if (source.trimStart().startsWith("<!-- ai-reader:pins -->")) {
-      renderShortcuts(el, source, plugin.app, file);
+      ctx.addChild(new HomeStudio(el, plugin.app, file, options, pulse(),
+        () => plugin.aiReader, selected => void open(selected), () => openWorkbenchTools(plugin), edit));
+    } else if (kind === "pulse") {
+      ctx.addChild(new HomeActivity(el.createDiv("air-pulse-embed"), plugin.app, pulse(), () => plugin.aiReader, options, edit));
     } else {
-      ctx.addChild(new HomeControls(el, plugin.app, file, source.trim() === "desk"));
+      const owner = new MarkdownRenderChild(el);
+      ctx.addChild(owner);
+      const panel = el.createDiv("air-studio air-atlas-widget");
+      const header = panel.createDiv("air-studio-header");
+      mountReadingAtlas(header.createDiv("air-studio-atlas"), plugin.app, file, owner, options);
+      edit(header);
     }
   });
 }

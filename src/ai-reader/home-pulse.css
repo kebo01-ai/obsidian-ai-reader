@@ -30,7 +30,8 @@
   display: flex; align-items: center;
 }
 .air-pulse-head, .air-pulse-summary, .air-pulse-caption { justify-content: space-between; gap: 8px; }
-.air-pulse-heading { gap: 8px; }
+.air-pulse-heading { min-width: 0; max-width: 100%; gap: 8px; }
+.air-pulse-heading h2, .air-pulse-caption > span:first-child { overflow-wrap: anywhere; }
 .air-pulse svg { display: block; }
 .air-pulse-glyph { color: var(--pulse-ink); }
 .air-pulse-glyph svg { width: 18px; height: 18px; }

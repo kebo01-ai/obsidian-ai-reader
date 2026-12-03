@@ -1,11 +1,21 @@
 import type { TFile } from "obsidian";
 import type { Conversation } from "./conversations";
+import { homeWidgetIncludesPath } from "./home-widget-config";
 
 const DAY_MS = 86_400_000;
 export const dayNumber = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
 // The ordinal encodes the local calendar date, independent of DST and UTC offsets.
 export const dayDate = (day: number) => new Date(day * DAY_MS);
 export type PulseRange = 90 | 365;
+
+const moreRecent = (a: Conversation, b?: Conversation) =>
+  !b || a.updated > b.updated || (a.updated === b.updated && a.id < b.id);
+
+function countInFolder(records: Iterable<{path: string}>, folder: string) {
+  let count = 0;
+  for (const record of records) if (homeWidgetIncludesPath(record.path, folder)) count++;
+  return count;
+}
 
 export class PulseIndex {
   private noteDays = new Map<TFile, number>();
@@ -44,16 +54,35 @@ export class PulseIndex {
       bucket.push(record);
       this.chats.set(day, bucket);
       if (record.id === lastId) this.resume = record;
-      if (!latest || record.updated > latest.updated ||
-          (record.updated === latest.updated && record.id < latest.id)) latest = record;
+      if (moreRecent(record, latest)) latest = record;
     }
     this.resume ??= latest;
   }
 
-  notesOn(day: number): Iterable<TFile> { return this.notes.get(day) ?? []; }
-  chatsOn(day: number): readonly Conversation[] { return this.chats.get(day) ?? []; }
+  resumeFor(folder?: string) {
+    if (!folder || !this.resume || homeWidgetIncludesPath(this.resume.path, folder)) return this.resume;
+    let latest: Conversation | undefined;
+    for (const records of this.chats.values()) {
+      for (const record of records) {
+        if (homeWidgetIncludesPath(record.path, folder) && moreRecent(record, latest)) latest = record;
+      }
+    }
+    return latest;
+  }
 
-  calendar(today: number, range: PulseRange) {
+  notesOn(day: number, folder?: string): Iterable<TFile> {
+    const files = this.notes.get(day);
+    if (!files) return [];
+    return folder ? Array.from(files).filter(file => homeWidgetIncludesPath(file.path, folder)) : files;
+  }
+
+  chatsOn(day: number, folder?: string): readonly Conversation[] {
+    const records = this.chats.get(day);
+    if (!records) return [];
+    return folder ? records.filter(record => homeWidgetIncludesPath(record.path, folder)) : records;
+  }
+
+  calendar(today: number, range: PulseRange, folder?: string) {
     const start = today - range + 1;
     // Obsidian activity is shown in Monday-to-Sunday columns.
     const offset = (dayDate(start).getUTCDay() + 6) % 7;
@@ -61,8 +90,10 @@ export class PulseIndex {
     let notes = 0, chats = 0, active = 0, latestDay = today;
     const days = Array.from({length: range}, (_, i) => {
       const day = start + i;
-      const files = this.notes.get(day)?.size ?? 0;
-      const conversations = this.chats.get(day)?.length ?? 0;
+      const notesToday = this.notes.get(day);
+      const chatsToday = this.chats.get(day);
+      const files = folder && notesToday ? countInFolder(notesToday, folder) : notesToday?.size ?? 0;
+      const conversations = folder && chatsToday ? countInFolder(chatsToday, folder) : chatsToday?.length ?? 0;
       const count = files + conversations;
       if (count) { active++; latestDay = day; }
       notes += files;

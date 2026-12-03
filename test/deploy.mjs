@@ -5,6 +5,9 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+const themeName = "Reading Atlas", legacyName = "AI 工作台";
+const bundledTheme = {name: themeName, version: "0.1.0", author: "kebo-ai"};
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "ai-reader-deploy-"));
   t.after(() => rmSync(root, {recursive: true, force: true}));
@@ -21,6 +24,10 @@ function fixture(t) {
   writeFileSync(join(root, "manifest.json"), JSON.stringify({id: "ai-reader"}));
   writeFileSync(join(root, "main.js"), "built code");
   writeFileSync(join(root, "styles.css"), "built styles");
+  const theme = join(root, "themes", themeName);
+  mkdirSync(theme, {recursive: true});
+  writeFileSync(join(theme, "manifest.json"), JSON.stringify(bundledTheme));
+  writeFileSync(join(theme, "theme.css"), "body{}");
   return {
     root,
     vault(name, configDir = ".obsidian") {
@@ -83,17 +90,71 @@ test("explicit plugin directory supports a custom vault configuration", t => {
 
 test("theme installs independently and coexists with plugin updates and vault appearance", t => {
   const f = fixture(t);
-  const source = join(f.root, "themes", "AI 工作台");
-  mkdirSync(source, {recursive: true});
-  writeFileSync(join(source, "theme.css"), "body{}");
-  writeFileSync(join(source, "manifest.json"), JSON.stringify({name: "AI 工作台"}));
   const vault = f.vault("theme");
   const config = join(vault, ".obsidian"), appearance = join(config, "appearance.json");
   writeFileSync(appearance, '{"cssTheme":"previous"}');
   assert.equal(f.run("--theme-only", "--vault", vault).status, 0);
   assert.equal(existsSync(pluginDir(vault)), false);
-  assert.equal(readFileSync(join(config, "themes", "AI 工作台", "theme.css"), "utf8"), "body{}");
+  assert.equal(readFileSync(join(config, "themes", themeName, "theme.css"), "utf8"), "body{}");
   assert.equal(f.run("--vault", vault, "--with-theme").status, 0);
   assert.equal(existsSync(join(pluginDir(vault), "main.js")), true);
   assert.equal(readFileSync(appearance, "utf8"), '{"cssTheme":"previous"}');
+});
+
+test("renaming the active theme keeps local CSS, extra files and appearance settings across retries", t => {
+  const f = fixture(t);
+  const vault = f.vault("notebook");
+  const config = join(vault, ".obsidian"), legacy = join(config, "themes", legacyName);
+  const dest = join(config, "themes", themeName), appearance = join(config, "appearance.json");
+  const settings = {cssTheme: legacyName, theme: "moonstone", enabledCssSnippets: ["example"]};
+  writeFileSync(appearance, JSON.stringify(settings));
+  mkdirSync(legacy, {recursive: true});
+  writeFileSync(join(legacy, "theme.css"), "/* custom colors */");
+  writeFileSync(join(legacy, "manifest.json"), JSON.stringify({...bundledTheme, name: legacyName, extra: "local"}));
+  writeFileSync(join(legacy, "background.png"), "custom asset");
+  assert.equal(f.run("--vault", vault).status, 0);
+  assert.equal(existsSync(dest), false);
+  assert.deepEqual(JSON.parse(readFileSync(appearance)), settings);
+  for (const mode of ["--theme-only", "--with-theme"]) {
+    const result = f.run(mode, "--vault", vault);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(legacy), false);
+    assert.deepEqual(JSON.parse(readFileSync(appearance)), {...settings, cssTheme: themeName});
+    assert.equal(readFileSync(join(dest, "theme.css"), "utf8"), "/* custom colors */");
+    assert.equal(readFileSync(join(dest, "background.png"), "utf8"), "custom asset");
+    assert.deepEqual(JSON.parse(readFileSync(join(dest, "manifest.json"))), {...bundledTheme, extra: "local"});
+  }
+});
+
+test("a pristine theme receives subsequent CSS updates, with an unrelated selection left alone", t => {
+  const f = fixture(t);
+  const vault = f.vault("workspace"), config = join(vault, ".obsidian");
+  const legacy = join(config, "themes", legacyName), dest = join(config, "themes", themeName);
+  mkdirSync(legacy, {recursive: true});
+  writeFileSync(join(legacy, "manifest.json"), JSON.stringify({...bundledTheme, name: legacyName}));
+  writeFileSync(join(legacy, "theme.css"), "body{}");
+  writeFileSync(join(config, "appearance.json"), '{"cssTheme":"other"}');
+  assert.equal(f.run("--theme-only", "--vault", vault).status, 0);
+  assert.equal(existsSync(legacy), false);
+  writeFileSync(join(f.root, "themes", themeName, "theme.css"), "body{color:blue}");
+  assert.equal(f.run("--theme-only", "--vault", vault).status, 0);
+  assert.equal(readFileSync(join(dest, "theme.css"), "utf8"), "body{color:blue}");
+  assert.equal(readFileSync(join(config, "appearance.json"), "utf8"), '{"cssTheme":"other"}');
+});
+
+test("unrelated themes with colliding names keep their files and selection", t => {
+  const f = fixture(t);
+  const vault = f.vault("names"), config = join(vault, ".obsidian");
+  const legacy = join(config, "themes", legacyName), dest = join(config, "themes", themeName);
+  const appearance = join(config, "appearance.json");
+  mkdirSync(legacy, {recursive: true});
+  const other = JSON.stringify({name: legacyName, author: "somebody else"});
+  writeFileSync(join(legacy, "manifest.json"), other);
+  writeFileSync(appearance, JSON.stringify({cssTheme: legacyName}));
+  assert.equal(f.run("--theme-only", "--vault", vault).status, 0);
+  assert.equal(readFileSync(join(legacy, "manifest.json"), "utf8"), other);
+  assert.equal(JSON.parse(readFileSync(appearance)).cssTheme, legacyName);
+  writeFileSync(join(dest, "manifest.json"), "foreign manifest");
+  assert.notEqual(f.run("--theme-only", "--vault", vault).status, 0);
+  assert.equal(readFileSync(join(dest, "manifest.json"), "utf8"), "foreign manifest");
 });

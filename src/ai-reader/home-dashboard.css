@@ -99,7 +99,7 @@ textarea.air-home-private { width: 100%; height: min(52vh, 28rem); resize: verti
 .air-homepage.markdown-preview-view:has(.air-studio) .mod-header .mk-inline-context,
 .air-home-live:has(.air-studio) .mk-inline-context,
 .markdown-source-view.is-live-preview.air-homepage .air-home-live:has(.air-studio) .cm-sizer > .metadata-container { display: none; }
-.air-homepage {
+.air-homepage, .air-studio {
   --air-home-line: color-mix(in srgb, var(--background-modifier-border) 70%, transparent);
   --air-home-surface: var(--background-primary);
   --air-home-radius: 16px;
@@ -134,8 +134,13 @@ textarea.air-home-private { width: 100%; height: min(52vh, 28rem); resize: verti
   background-image: radial-gradient(circle,rgb(170 221 200 / 19%) .65px,transparent .85px),
     linear-gradient(112deg,#192b31,#1b3039 50%,#223543);
 }
-.air-homepage .air-studio h1 { color: var(--atlas-ink); font: 680 clamp(27px,4.5cqi,43px)/1.16 var(--font-interface); letter-spacing: -.045em; margin: 0; }
-.air-homepage .air-studio-heading p { font: 460 13px/1.55 var(--font-interface); color: var(--atlas-muted); margin: 8px 0 0; }
+.air-studio .air-studio-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.air-studio .air-studio-title h1 { color: var(--atlas-ink); font: 680 clamp(27px,4.5cqi,43px)/1.16 var(--font-interface); letter-spacing: -.045em; margin: 0; overflow-wrap: anywhere; }
+.air-studio .air-studio-heading p { font: 460 13px/1.55 var(--font-interface); color: var(--atlas-muted); margin: 8px 0 0; overflow-wrap: anywhere; }
+.air-studio .air-studio-header-text { grid-template-columns: minmax(0,1fr); }
+.air-atlas-widget .air-studio-header { grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+.air-atlas-widget .air-studio-atlas { max-width: 34rem; justify-self: center; }
+.air-atlas-widget .air-studio-header > button { align-self: start; }
 .air-studio-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
 .air-studio .air-studio-actions button {
   display: inline-flex; align-items: center; gap: 6px; min-height: 33px; height: auto; cursor: pointer;

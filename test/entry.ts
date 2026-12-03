@@ -53,3 +53,6 @@ export {getMDBTable} from "../src/makemd/adapters/mdb/utils/mdb";
 export { saveConversationToNote } from "../src/notes";
 export { openWorkbenchTools } from "../src/ai-reader/workbench-tools";
 export { HomePulseSource } from "../src/ai-reader/home-pulse-source";
+export { parseHomeWidget, serializeHomeWidget } from "../src/ai-reader/home-widget-config";
+export { prepareHomeWidgetEdit } from "../src/ai-reader/home-widget-editor";
+export { recentAtlasEntries } from "../src/ai-reader/reading-atlas";

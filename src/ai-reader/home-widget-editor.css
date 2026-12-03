@@ -1,0 +1,18 @@
+.air-widget-edit.clickable-icon {
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--text-muted);
+}
+.air-widget-edit svg { width: 15px; height: 15px; }
+.air-widget-edit:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+.air-widget-form { display: grid; gap: var(--size-4-3); }
+.air-widget-field { display: grid; gap: var(--size-4-1); }
+.air-widget-field span, .air-widget-toggle { font-size: var(--font-ui-small); }
+.air-widget-field input { width: 100%; }
+.air-widget-toggle { display: flex; align-items: center; gap: var(--size-4-2); }
+.air-widget-error { color: var(--text-error); font-size: var(--font-ui-small); }
+.air-widget-error:empty { display: none; }
+.air-widget-form .modal-button-container { margin-top: var(--size-4-2); }

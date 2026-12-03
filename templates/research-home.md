@@ -4,7 +4,8 @@ cssclasses:
 ---
 ```ai-reader-home
 studio
-顺势而为 · 言多必失
+title: 知识工作台
+subtitle: 顺势而为 · 言多必失
 ```
 
 ```ai-reader-home

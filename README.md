@@ -27,7 +27,7 @@ npm run deploy -- --vault "/path/to/your/vault"
 
 在 Obsidian 的 **设置 → 第三方插件** 启用 **AI 工作台**。如果已有本版本的构建产物，也可以把 `main.js`、`manifest.json` 和 `styles.css` 复制到 Vault 的 `.obsidian/plugins/ai-reader/`。
 
-配套主题支持浅色与深色。在部署命令中加入 `--with-theme` 即可一并安装，然后在 **设置 → 外观 → 主题** 中选择 **AI 工作台**。
+配套主题支持浅色与深色。在部署命令中加入 `--with-theme` 即可一并安装，然后在 **设置 → 外观 → 主题** 中选择 **Reading Atlas**。
 
 ## 试一篇自己的文档
 
@@ -41,10 +41,24 @@ npm run deploy -- --vault "/path/to/your/vault"
 
 把 [首页模板](templates/research-home.md) 复制为库中的一篇笔记，再把 [工作台.base](templates/工作台.base) 放到库中的 `Bases/工作台.base`。启用 Obsidian 核心插件 **Bases**，打开模板笔记，运行 **将当前文件或空间设为首页**。之后用 **回到首页** 即可打开它。
 
-在首页点 **管理置顶网址** 可换成自己的常用链接。只想在现有笔记里放一张知识脉冲热图，粘贴下面的代码块即可。
+点首页标题旁的铅笔可以修改标题、副标题，选择数据源文件夹，以及分别开关手绘最近文档和知识脉冲。每个设置都保存在当前笔记对应的代码块里。
+
+在任意 Markdown 笔记的命令面板运行 **添加首页小组件**，选择小组件后会追加到笔记末尾。在源码里移动整个代码块即可调整顺序。
+
+| 小组件 | 数据从哪里来 |
+| --- | --- |
+| 最近打开 | Obsidian 自带的最近访问记录，可限定文件夹及其子目录，最多三项 |
+| 知识脉冲 | 笔记和对话的最后更新时间，可按笔记或对话关联文档的文件夹筛选 |
+| 置顶网址 | 当前代码块里的链接，点右侧设置按钮增删、排序 |
+| Bases 数据库 | 选择库内的 `.base` 文件，使用原生视图筛选和排序。也可以写 `![[Bases/工作台.base#最近更新]]` 指定视图 |
+| MCP 状态 | 本机配置的端点，可在组件中修改。选择「本机资料与 MCP」可同时放置资料入口 |
+
+例如在项目笔记里单独显示一张热图，把 `Research` 改成自己的库内目录。
 
 ```ai-reader-home
 pulse
+title: 项目活动
+folder: Research
 ```
 
 ## 架构图
@@ -52,7 +66,7 @@ pulse
 ```mermaid
 flowchart LR
     obs["Obsidian 桌面端"] --> host["ai-reader 插件宿主<br/>MakeMDPlugin"]
-    obs --> theme["可选主题<br/>AI 工作台"]
+    obs --> theme["可选主题<br/>Reading Atlas"]
     host --> spaces["Make.md 工作区<br/>Spaces · Flow · 属性"]
     host --> reader["AI Reader<br/>对话 · 引用 · 批注"]
     host --> home["研究首页<br/>书架 · 知识脉冲"]

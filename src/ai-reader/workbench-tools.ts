@@ -3,6 +3,7 @@ import { BlinkMode } from "shared/types/blink";
 import type MakeMDPlugin from "../main";
 import { FILE_TREE_VIEW_TYPE } from "../makemd/adapters/obsidian/ui/navigator/viewTypes";
 import { openHomepage } from "./homepage";
+import { homeWidgetTitles } from "./home-widget-config";
 
 type Collection = "document" | "base" | "drawing";
 
@@ -43,6 +44,38 @@ export class WorkbenchFilePicker extends FuzzySuggestModal<TFile> {
 
 interface Tool { label: string; detail: string; icon: string; run: () => unknown }
 
+const widgetNames = { ...homeWidgetTitles, pins: "置顶网址", base: "Bases 数据库", desk: "本机资料与 MCP", mcp: "MCP 状态" };
+type WidgetChoice = keyof typeof widgetNames;
+
+class HomeWidgetPicker extends FuzzySuggestModal<WidgetChoice> {
+  constructor(app: App, private note: TFile) {
+    super(app);
+    this.setPlaceholder("将小组件追加到「" + note.basename + "」末尾…");
+  }
+  getItems() { return Object.keys(widgetNames) as WidgetChoice[]; }
+  getItemText(kind: WidgetChoice) { return widgetNames[kind]; }
+  onChooseItem(kind: WidgetChoice) {
+    if (kind === "base") {
+      new WorkbenchFilePicker(this.app, "base", file => {
+        void this.append("!" + this.app.fileManager.generateMarkdownLink(file, this.note.path));
+      }).open();
+      return;
+    }
+    const body = kind === "pins" ? "<!-- ai-reader:pins -->\n<!-- /ai-reader:pins -->" : kind;
+    void this.append(["```ai-reader-home", body, "```"].join("\n"));
+  }
+  private async append(markdown: string) {
+    try {
+      await this.app.vault.process(this.note, current => {
+        const eol = current.includes("\r\n") ? "\r\n" : "\n";
+        const gap = !current || current.endsWith(eol + eol) ? "" : current.endsWith(eol) ? eol : eol + eol;
+        return current + gap + markdown.replace(/\n/g, eol) + eol;
+      });
+      new Notice("已添加至「" + this.note.basename + "」末尾");
+    } catch { new Notice("写入小组件失败，请检查笔记是否仍然可用"); }
+  }
+}
+
 class WorkbenchTools extends SuggestModal<Tool> {
   constructor(private host: MakeMDPlugin) {
     super(host.app);
@@ -77,6 +110,8 @@ class WorkbenchTools extends SuggestModal<Tool> {
       {label: "打开图板", detail: "Canvas · Excalidraw", icon: "shapes", run: () => browse("drawing")},
       {label: "回到首页", detail: "工作空间", icon: "house", run: () => openHomepage(this.host)},
     ];
+    if (active?.extension === "md") tools.push({label: "添加首页小组件", detail: active.basename, icon: "panels-top-left",
+      run: () => new HomeWidgetPicker(this.app, active).open()});
     const reader = this.host.aiReader;
     if (reader?.conversations) {
       const file = active && ["md", "pdf"].includes(active.extension) ? active : undefined;
@@ -103,5 +138,11 @@ export function openWorkbenchTools(host: MakeMDPlugin) { new WorkbenchTools(host
 export function registerWorkbenchTools(host: MakeMDPlugin) {
   const open = () => openWorkbenchTools(host);
   host.addCommand({id: "workbench-tools", name: "打开工作台工具", callback: open});
+  host.addCommand({id: "add-home-widget", name: "添加首页小组件", checkCallback: checking => {
+    const file = host.app.workspace.getActiveFile();
+    if (file?.extension !== "md") return false;
+    if (!checking) new HomeWidgetPicker(host.app, file).open();
+    return true;
+  }});
   host.addRibbonIcon("panels-top-left", "工作台工具", open);
 }

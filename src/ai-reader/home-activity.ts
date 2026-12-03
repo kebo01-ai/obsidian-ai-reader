@@ -5,6 +5,7 @@ import { dayDate, dayNumber, PulseIndex, PulseRange } from "./home-pulse-data";
 
 import { HomePulseSource } from "./home-pulse-source";
 import { WeeklyPulse } from "./home-pulse-weeks";
+import { homeWidgetTitles, type HomeWidgetOptions } from "./home-widget-config";
 
 type Calendar = ReturnType<PulseIndex["calendar"]>;
 let formatter: Intl.DateTimeFormat;
@@ -45,17 +46,21 @@ export class HomeActivity extends MarkdownRenderChild {
   private subtitle: HTMLElement;
 
   constructor(el: HTMLElement, private app: App, private source: HomePulseSource,
-    private getReader: () => AIReaderPlugin | undefined) { super(el); }
+    private getReader: () => AIReaderPlugin | undefined,
+    private options: Pick<HomeWidgetOptions, "title" | "folder"> = {},
+    private onEdit?: (parent: HTMLElement) => void) { super(el); }
 
   onload() {
     const root = this.containerEl;
     this.win = root.ownerDocument.defaultView;
     root.empty();
-    const card = root.createEl("section", {cls: "air-pulse", attr: {"aria-label": "知识脉冲", "aria-busy": "true"}});
+    const label = this.options.title || homeWidgetTitles.pulse;
+    const card = root.createEl("section", {cls: "air-pulse", attr: {"aria-label": label, "aria-busy": "true"}});
     const head = card.createDiv("air-pulse-head");
     const title = head.createDiv("air-pulse-heading");
     setIcon(title.createSpan({cls: "air-pulse-glyph", attr: {"aria-hidden": "true"}}), "activity");
-    title.createEl("h2", {text: "知识脉冲"});
+    title.createEl("h2", {text: label});
+    this.onEdit?.(title);
     const controls = head.createDiv("air-pulse-controls");
     this.views = controls.createDiv({cls: "air-pulse-range", attr: {role: "group", "aria-label": "图表类型"}});
     for (const weekly of [false, true]) {
@@ -120,7 +125,6 @@ export class HomeActivity extends MarkdownRenderChild {
     const footer = card.createDiv("air-pulse-footer");
     this.resume = footer.createEl("button", {cls: "air-pulse-resume", attr: {type: "button"}});
     this.resume.hidden = true;
-    this.resume.onclick = () => { if (this.index.resume) this.openChat(this.index.resume); };
     const history = footer.createEl("button", {cls: "air-pulse-history", attr: {type: "button"}});
     history.createSpan({text: "全部对话"});
     setIcon(history.createSpan(), "arrow-up-right");
@@ -192,7 +196,8 @@ export class HomeActivity extends MarkdownRenderChild {
   private draw() {
     this.dirty = false;
     const today = dayNumber(new Date());
-    const data = this.index.calendar(today, this.range);
+    const folder = this.options.folder;
+    const data = this.index.calendar(today, this.range, folder);
     if (this.selected < data.start || this.selected > today) this.selected = undefined;
     if (this.tabDay === undefined || this.tabDay < data.start || this.tabDay > today) this.tabDay = data.latestDay;
     this.metrics.empty();
@@ -204,7 +209,8 @@ export class HomeActivity extends MarkdownRenderChild {
     stat(data.active, "有更新的天数");
     stat(data.notes, "笔记");
     if (this.hasCatalog) stat(data.chats, "对话");
-    this.subtitle.textContent = "每篇笔记、每段对话只计最后一次更新" + (this.hasCatalog ? "" : " · 对话索引待载入");
+    this.subtitle.textContent = (folder ? folder + " · " : "") + "每篇笔记、每段对话只计最后一次更新" +
+      (this.hasCatalog ? "" : " · 对话索引待载入");
     this.drawTrend(data);
     if (this.showWeeks) {
       this.weekly.draw(data, this.hasCatalog);
@@ -213,7 +219,7 @@ export class HomeActivity extends MarkdownRenderChild {
       this.drawCalendar(data);
       this.drawDetails();
     }
-    const latest = this.index.resume;
+    const latest = this.index.resumeFor(folder);
     if (latest) {
       const title = chatTitle(latest);
       this.resume.empty();
@@ -222,6 +228,7 @@ export class HomeActivity extends MarkdownRenderChild {
       this.resume.createSpan({text: title, cls: "air-pulse-resume-title"});
       this.resume.setAttribute("aria-label", "继续对话：" + title);
     }
+    this.resume.onclick = latest ? () => this.openChat(latest) : null;
     this.resume.hidden = !latest;
   }
 
@@ -329,8 +336,8 @@ export class HomeActivity extends MarkdownRenderChild {
     el.hidden = this.selected === undefined;
     if (el.hidden) return;
     const day = this.selected;
-    const files = [...this.index.notesOn(day)];
-    const chats = this.index.chatsOn(day);
+    const files = [...this.index.notesOn(day, this.options.folder)];
+    const chats = this.index.chatsOn(day, this.options.folder);
     const count = files.length + chats.length;
     const head = el.createDiv("air-pulse-detail-head");
     head.createEl("strong", {text: dayLabel(day)});
