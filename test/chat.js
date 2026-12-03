@@ -227,6 +227,40 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     await tick();
     assert.equal(second.activePath(), a.path);
     assert.match(second.contentEl.querySelector(".air-history").textContent, /为什么/);
+    // Tool preambles used to remain plain text, and later rounds were appended to
+    // the first group out of order. The answer and saved history stay independent.
+    const rounds = [
+      {text: '先看**模型架构**。', calls: [{id: "one", name: "list_sections", args: {}}]},
+      {text: '再看**图表**。', calls: [{id: "two", name: "list_figures", args: {}}]},
+      {text: "## 结论\n\n最终回答 [B0]", calls: []},
+    ];
+    plugin.llm.pushAssistantToolTurn = () => {};
+    plugin.llm.pushToolResults = () => {};
+    plugin.llm.streamAnswer = async () => rounds.shift();
+    const {fromMarkdown} = await import("mdast-util-from-markdown");
+    globalThis.fixtureMarkdownRender = (_path, _owner, el, text) => {
+      if (!text.includes("**")) return;
+      el.empty();
+      for (const token of fromMarkdown(text).children[0].children) {
+        if (token.type === "strong") el.createEl("strong", {text: token.children[0].value});
+        else el.append(token.value);
+      }
+    };
+    try {
+      await second.send("核对结构");
+    } finally {
+      delete globalThis.fixtureMarkdownRender;
+    }
+    const last = second.contentEl.querySelector(".air-msg:last-child");
+    const trace = last.querySelector("details.air-trace");
+    assert.ok(trace && !trace.hasAttribute("open"));
+    assert.equal(trace.querySelector(".air-trace-count").textContent, "2");
+    assert.deepEqual([...trace.querySelector(".air-trace-body").children].map(el =>
+      el.matches(".air-rich") ? el.textContent : el.querySelector(".air-tool-name").textContent),
+      ["先看模型架构。", "列出章节", "再看图表。", "列出图表"]);
+    assert.deepEqual([...trace.querySelectorAll("strong")].map(el => el.textContent), ["模型架构", "图表"]);
+    assert.equal(last.querySelector(".air-bubble > .air-rich .air-ref").textContent.length > 0, true);
+    assert.equal(plugin.chatStore.get(plugin.conversations.lastId).at(-1).content, "## 结论\n\n最终回答 [B0]");
     await second.onClose();
 
     // Stop before the provider sends even its first chunk.

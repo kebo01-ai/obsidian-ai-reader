@@ -719,8 +719,7 @@ export class AIReaderView extends ItemView {
       const fmt = this.plugin.llm.fmt();
       const tools = toolSchemas(fmt, { serper: this.serperOn(), highlight: source.kind === "md" });
       const tc = this.buildToolCtx(source, blocks);
-      const toolLog = createDiv("air-toollog"); let toolLogAdded = false; const grp: any = {};
-      const ensureToolLog = () => { if (!toolLogAdded) { bubble.appendChild(toolLog); toolLogAdded = true; } };
+      let trace: ReturnType<AIReaderView["createToolTrace"]>;
       let answerEl = bubble.createDiv("air-answer");
       let full = "";
       const MAX_ROUNDS = deep ? 16 : 8;
@@ -737,13 +736,22 @@ export class AIReaderView extends ItemView {
         turnEl.setText(res.text || "");
         if (res.calls && res.calls.length && !this.cancel) {
           this.plugin.llm.pushAssistantToolTurn(fmt, messages, { text: res.text, calls: res.calls });
-          ensureToolLog(); this.setStatus("调用工具中…", "busy");
+          trace ??= this.createToolTrace(bubble);
+          if (res.text?.trim()) {
+            turnEl.addClass("air-tool-thought");
+            trace.body.appendChild(turnEl);
+            await this.renderInto(turnEl, res.text, source);
+            ensureCurrent();
+          } else {
+            turnEl.remove();
+          }
+          this.setStatus("调用工具中…", "busy");
           const results: { id: string; name: string; output: string }[] = [];
           for (const call of res.calls) {
             ensureCurrent();
             const r = await execTool(tc, call);
             ensureCurrent();
-            this.appendToolGrouped(toolLog, grp, r.render);
+            trace.append(r.render);
             results.push({ id: call.id, name: call.name, output: r.output });
           }
           this.plugin.llm.pushToolResults(fmt, messages, results);
@@ -780,12 +788,14 @@ export class AIReaderView extends ItemView {
         this.setStatus(this.cancel ? "已停止，保留原回答。" : "重新生成失败 · " + (e.message || e), this.cancel ? "muted" : "error");
       } else if (this.cancel && partial.trim()) {
         const answer = partial + "\n\n（已停止生成）";
+        this.releaseRenders(bubble);
         await this.renderInto(bubble, answer, source);
         if (!current()) return;
         commit(answer);
         this.addActions(msg, answer, text, source);
         this.setStatus("已停止。");
       } else {
+        this.releaseRenders(bubble);
         bubble.setText(this.cancel ? "已停止生成。" : "回答失败 · " + (e.message || e));
         const retry = msg.createEl("button", {cls: "air-action", text: "重试"});
         retry.onclick = () => {
@@ -838,53 +848,29 @@ export class AIReaderView extends ItemView {
   }
   private serperOn(): boolean { return !!(this.plugin.settings.serperKey || "").trim(); }
 
-  // tool-block rendering (collapsible, grouped) -----------------------------
-  private buildToolBlock(r: ToolBlockSpec): HTMLElement {
-    const block = createDiv("air-tool");
-    const header = block.createDiv("air-tool-header");
-    if (r.cat) { const dot = header.createSpan("air-tool-dot"); dot.style.background = colorForCategory(r.cat); }
-    else header.createSpan({ cls: "air-tool-arrow", text: "›" });
-    header.createSpan({ cls: "air-tool-name", text: r.label });
-    if (r.brief) header.createSpan({ cls: "air-tool-brief", text: r.brief });
-    if (r.outcome) header.createSpan({ cls: "air-tool-outcome", text: r.outcome });
-    if (r.bodyText) {
-      block.createDiv({ cls: "air-tool-body", text: r.bodyText });
-      header.style.cursor = "pointer"; header.setAttr("role", "button"); header.setAttr("tabindex", "0");
-      header.setAttr("aria-expanded", "false");
-      const toggle = () => {
-        const open = !block.hasClass("air-tool-open");
-        block.toggleClass("air-tool-open", open);
-        header.setAttr("aria-expanded", String(open));
+  private createToolTrace(parent: HTMLElement) {
+    const trace = parent.createEl("details", {cls: "air-trace"});
+    const summary = trace.createEl("summary", {cls: "air-trace-summary", text: "查阅过程"});
+    const count = summary.createSpan("air-trace-count");
+    const body = trace.createDiv("air-trace-body");
+    let steps = 0;
+    return {body, append: (r: ToolBlockSpec) => {
+      count.setText(String(++steps));
+      const row = r.bodyText ? body.createEl("details") : body.createDiv();
+      row.addClass("air-tool");
+      const header = r.bodyText ? row.createEl("summary") :
+        r.jumpId != null ? row.createEl("button") : row.createDiv();
+      header.addClass("air-tool-header");
+      if (r.cat) header.createSpan("air-tool-dot").style.background = colorForCategory(r.cat);
+      header.createSpan({cls: "air-tool-name", text: r.label});
+      if (r.brief) header.createSpan({cls: "air-tool-brief", text: r.brief});
+      if (r.outcome) header.createSpan({cls: "air-tool-outcome", text: r.outcome});
+      if (r.bodyText) row.createDiv({cls: "air-tool-body", text: r.bodyText});
+      else if (r.jumpId != null) header.onclick = () => {
+        const block = this.source?.blocks?.find(b => b.id === r.jumpId);
+        if (block) void this.navigateTo(block);
       };
-      header.onclick = toggle; header.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
-    } else if (r.jumpId != null) {
-      header.style.cursor = "pointer"; header.setAttr("role", "button"); header.setAttr("tabindex", "0");
-      const jump = () => { const b = (this.source?.blocks || []).find((x) => x.id === r.jumpId); if (b) this.navigateTo(b); };
-      header.onclick = jump; header.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jump(); } };
-    }
-    return block;
-  }
-  private appendToolGrouped(wrap: HTMLElement, grp: any, r: ToolBlockSpec) {
-    const block = this.buildToolBlock(r);
-    if (grp.label !== r.label || !grp.group) {
-      const group = wrap.createDiv("air-toolgroup");
-      const header = group.createDiv("air-toolgroup-header"); header.style.display = "none";
-      header.createSpan({ cls: "air-tool-arrow", text: "›" });
-      header.createSpan({ cls: "air-tool-name", text: r.label });
-      const countEl = header.createSpan("air-toolgroup-count");
-      const body = group.createDiv("air-toolgroup-body");
-      header.setAttr("role", "button"); header.setAttr("tabindex", "0");
-      header.setAttr("aria-expanded", "false");
-      const toggle = () => {
-        const open = !group.hasClass("air-toolgroup-open");
-        group.toggleClass("air-toolgroup-open", open);
-        header.setAttr("aria-expanded", String(open));
-      };
-      header.onclick = toggle; header.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
-      grp.label = r.label; grp.group = group; grp.header = header; grp.body = body; grp.countEl = countEl; grp.count = 0;
-    }
-    grp.body.appendChild(block); grp.count++;
-    if (grp.count >= 2) { grp.group.addClass("air-grouped"); grp.header.style.display = "flex"; grp.countEl.setText("× " + grp.count); }
+    }};
   }
 
   // ----------------------------------------------- agentic read & annotate
@@ -915,10 +901,9 @@ export class AIReaderView extends ItemView {
     this.appendUser("AI 通读并标注全文");
     const { bubble } = this.appendAssistant();
     const headline = bubble.createDiv({ cls: "air-agent-sum", text: "正在阅读并标注…" });
-    const logWrap = bubble.createDiv("air-toollog");
+    const trace = this.createToolTrace(bubble);
 
     const tc = this.buildToolCtx(source, blocks);
-    const grp: any = {};
     let steps = 0;
     const setHead = () => headline.setText("阅读并标注中… 第 " + steps + " 步 · 已标注 " + tc.run.keys.length + " 处");
 
@@ -935,14 +920,14 @@ export class AIReaderView extends ItemView {
       let finished = false, nudged = false;
       for (let turn = 0; turn < MAX_TURNS && !finished; turn++) {
         if (this.cancel || this.source !== source || this.sourceEpoch !== epoch) break;
-        if (tc.run.keys.length >= MAX_ANN) { this.appendToolGrouped(logWrap, {}, { label: "提示", outcome: "已达标注上限" }); break; }
+        if (tc.run.keys.length >= MAX_ANN) { trace.append({ label: "提示", outcome: "已达标注上限" }); break; }
         this.setStatus("阅读中… 第 " + (turn + 1) + " 步", "busy");
         let parsed;
         try { parsed = await this.plugin.llm.toolTurn(messages, tools); }
-        catch (e: any) { this.appendToolGrouped(logWrap, grp, { label: "请求失败", outcome: String(e.message || e).slice(0, 80) }); break; }
+        catch (e: any) { trace.append({ label: "请求失败", outcome: String(e.message || e).slice(0, 80) }); break; }
         if (!parsed.calls.length) {
           if (!nudged && tc.run.keys.length === 0) { nudged = true; this.plugin.llm.pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：先 list_sections，再 read_section，然后 highlight 关键句，最后 finish。" }); continue; }
-          if (parsed.text) logWrap.createDiv({ cls: "air-tool-thought", text: parsed.text });
+          if (parsed.text) await this.renderInto(trace.body.createDiv("air-tool-thought"), parsed.text, source);
           break;
         }
         this.plugin.llm.pushAssistantToolTurn(fmt, messages, parsed);
@@ -953,7 +938,7 @@ export class AIReaderView extends ItemView {
           if (call.name === "read_section" && tc.reads >= MAX_READS) { results.push({ id: call.id, name: call.name, output: JSON.stringify({ error: "read limit reached" }) }); continue; }
           const r = await execTool(tc, call);
           if (this.source !== source || this.sourceEpoch !== epoch) break;
-          this.appendToolGrouped(logWrap, grp, r.render);
+          trace.append(r.render);
           results.push({ id: call.id, name: call.name, output: r.output });
           if (r.finish) finished = true;
           if (tc.run.keys.length >= MAX_ANN) break;

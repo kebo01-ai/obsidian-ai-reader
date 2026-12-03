@@ -202,29 +202,32 @@ export default class MakeMDPlugin extends Plugin implements IMakeMDPlugin {
 
 
 loadSuperState() {
-  this.app.workspace.onLayoutReady(async () => {
+  this.app.workspace.onLayoutReady(() => {
     if (this.disposed) return;
-    try {
-      if (this.superstate.settings.cacheIndex) await this.superstate.persister.initialize();
-      if (this.disposed) return;
-      await this.superstate.initializeIndex();
-      if (this.disposed) return;
-      if (this.superstate.settings.spacesEnabled) {
-        if (this.superstate.settings.navigatorEnabled) {
-          await this.openFileTreeLeaf(this.superstate.settings.openSpacesOnLaunch);
-          if (this.disposed) return;
-        }
-        await this.obsidianAdapter.loadCacheFromObsidianCache();
-      } else {
-        this.registerEvent(this.app.metadataCache.on("changed", this.metadataChange));
+    // Obsidian keeps its inert startup snapshot until layout-ready promises settle.
+    // Indexing has its own ready events and can continue after the workspace opens.
+    void this.initializeSuperState().catch(error => this.superstate.ui.error(error));
+  });
+}
+
+private async initializeSuperState() {
+    if (this.disposed) return;
+    if (this.superstate.settings.cacheIndex) await this.superstate.persister.initialize();
+    if (this.disposed) return;
+    await this.superstate.initializeIndex();
+    if (this.disposed) return;
+    if (this.superstate.settings.spacesEnabled) {
+      if (this.superstate.settings.navigatorEnabled) {
+        await this.openFileTreeLeaf(this.superstate.settings.openSpacesOnLaunch);
+        if (this.disposed) return;
       }
-      if (this.disposed) return;
-      await this.superstate.initialize();
-      if (this.disposed) return;
-    } catch (error) {
-      this.superstate.ui.error(error);
-      return;
+      await this.obsidianAdapter.loadCacheFromObsidianCache();
+    } else {
+      this.registerEvent(this.app.metadataCache.on("changed", this.metadataChange));
     }
+    if (this.disposed) return;
+    await this.superstate.initialize();
+    if (this.disposed) return;
     if (this.superstate.settings.spacesEnabled && this.superstate.settings.homepagePath &&
         !this.app.vault.getConfig?.("openBehavior")) {
       await openHomepage(this).catch(error => this.superstate.ui.error(error));
@@ -244,7 +247,6 @@ loadSuperState() {
       this.superstate.settings.firstLaunch = true;
       this.saveSettings();
     }
-  });
 }
 
 loadViews () {

@@ -14,8 +14,8 @@ module.exports = {
     onClick(callback) { this.el.onclick = callback; return this; }
   },
   MarkdownRenderer: { render: async (app, text, el, path, owner) => {
-    if (globalThis.fixtureMarkdownRender) await globalThis.fixtureMarkdownRender(path, owner);
     el.textContent = text;
+    if (globalThis.fixtureMarkdownRender) await globalThis.fixtureMarkdownRender(path, owner, el, text);
   } },
   setIcon: (el, icon) => { el.textContent = ""; el.setAttribute("data-icon", icon); },
   SuggestModal: class {

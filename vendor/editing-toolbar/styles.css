@@ -1,3 +1,9 @@
+/* The saved startup workspace is an inert HTML copy, shown before the editor is usable. */
+body[inert] :is(.editingToolbarModalBar, .editingToolbarPopoverBar),
+.app-container:is(.mod-starting, .mod-loading) :is(.editingToolbarModalBar, .editingToolbarPopoverBar) {
+  display: none !important;
+}
+
 :root {
   --toolbar-horizontal-offset: 0px;
   --toolbar-vertical-offset: 0px;
