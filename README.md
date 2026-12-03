@@ -1,133 +1,88 @@
 # AI 工作台 for Obsidian
 
-AI 工作台 combines a workspace plugin (stable ID `ai-reader`) with an independently selectable Obsidian theme. Open **工作台工具** from the ribbon or command palette to create a note, browse Spaces, pick a Base or drawing, or ask about the active document. **AI 对话** resumes your document-grounded conversations.
+AI 工作台是一个面向研究笔记的 Obsidian 桌面插件。你可以从首页打开一篇论文，让 AI 带着引用回答问题，跳回 Markdown 原句或 PDF 页码核对，再把值得保留的批注写回原文。内置的 Make.md 管理 Spaces、属性和视图。同名主题可单独启用，提供浅色与深色外观。
 
-Build with `npm run build`. Install both packages with `npm run deploy -- --with-theme --vault "/path/to/vault"`, or use `--theme-only` to install the theme independently. Select **AI 工作台** in Appearance → Themes. A regular plugin deploy leaves the theme selection to the vault.
+**插件 ID** `ai-reader` · **维护者** `kebo-ai` · [架构图](#架构图) · [研究首页配置](#配置研究首页)
 
-[架构与性能报告](docs/architecture.md) maps the Make.md-derived host, the integrated plugins and their storage, and the measured desktop startup costs.
+## 安装与第一次使用
 
-## Unified workspace features
-
-The Make.md workspace is vendored into this repository and maintained as part of `ai-reader`: Spaces, the navigator, MDB/HTML/MKit viewers, context panels, flow views, and the associated indexing/cache layer are bundled into the same plugin lifecycle. Workspace settings are stored under the installed plugin directory. On first load, an existing Make.md configuration supplies the workspace preferences. The index reads the existing `.makemd` caches and per-space files directly. Startup does not require or migrate a legacy `make-md/Spaces.mdb`. The old AI Reader settings and chat cache remain readable as a migration fallback. A desktop installation can keep provider settings outside the vault by placing a symlink named `reader-settings.local.json` in the `ai-reader` plugin directory, pointing to its private provider settings JSON file.
-
-The plugin is currently desktop-only because AI Reader streaming uses Node HTTP.
-
-## What it is
-
-Open a Markdown note (a paper note, a Clipping, your own writing) and ask
-questions about it — the note's text is injected as context, so answers stay
-grounded in the actual document. Two things make it more than a chat box:
-
-- **Answers point back to the line.** Each claim can carry a badge (`L42`).
-  Click it and the editor scrolls to that sentence and flashes it.
-- **The model can write highlights.** It proposes "highlight this / note that",
-  shown as buttons. Nothing changes until you click — then it wraps the
-  sentence in a colour-coded `==`/`<mark>` highlight with a hidden `%%` note,
-  which you can remove again from the panel.
-
-## Features
-
-| | |
-|---|---|
-| **Grounded chat** | The reader supplies a bounded excerpt and can retrieve more evidence by section, table, or formula. Streaming output rendered with Obsidian's own Markdown + math. Token / context usage per message. |
-| **Click-to-source** | `[B<id>]` citations render as line badges. Click to scroll + flash the matching sentence. |
-| **AI highlights/notes** | The model proposes highlights/notes; apply with one click as colour-coded `<mark>` + `%%` comment written into the note. `✕` removes it. |
-| **Agentic read & annotate** | One click (**阅读并标注文档**) starts a reading run with section and figure coverage, applying category-coloured highlights — contribution (yellow), method (green), result (blue), limitation (red), key term (purple) — de-duplicated, with a live log and one-click **undo**. |
-| **Figure vision** | Embedded images (`![[fig.png]]`) are sent to a multimodal model instead of reading only the caption. |
-| **Web search & fetch** | Tools the model can call mid-answer: `web_search` (Google via Serper — set a Serper key) and `web_fetch` (read any page, always available) for background, latest work, or term definitions beyond the document. |
-| **Selection popup** | Select text in the editor to quote it to the sidebar, explain it (streaming, grounded), or translate it — plus right-click menu entries. |
-| **Your notes as context** | Reads your existing `==highlights==` / `<mark>` / `%%comments%%` so you can ask "summarize my highlights". |
-| **Persistence** | Conversation history is saved per note and restored next time. Save a conversation as a sibling note. |
-| **PDF (secondary)** | Open a text PDF in Obsidian’s reader for Q&A, page-jump citations, and native highlights with optional comments. PDF++ can interact with the resulting annotations. |
-| **Provider-agnostic** | OpenAI `chat/completions`, OpenAI `responses`, Anthropic `messages`. Works with compatible gateways (DeepSeek, Moonshot, local Ollama / vLLM, …). |
-
-## Install (manual)
+在已安装 Git、Node.js 和 npm 的环境中，指定要安装到的现有 Vault。将最后一行的路径换成你的库目录。
 
 ```bash
-git clone https://github.com/kebo01-ai/obsidian-ai-reader
+git clone https://github.com/kebo01-ai/obsidian-ai-reader.git
 cd obsidian-ai-reader
 npm ci
 npm run build
-npm run deploy
+npm run deploy -- --vault "/path/to/vault"
 ```
 
-Deployment uses the single existing vault in Obsidian’s desktop registry. With multiple vaults, select one with `npm run deploy -- --vault "/path/to/vault"`. For a custom Obsidian configuration directory, pass the full plugin directory with `npm run deploy -- "/path/to/vault/.custom-config/plugins/ai-reader"`. The installer copies `main.js`, `styles.css`, and `manifest.json`.
+1. 在 Obsidian 的「设置 → 第三方插件」启用 **AI 工作台**。打开命令面板，运行 **打开工作台工具**，即可新建笔记、浏览空间、打开数据库或图板。这些操作可以离线使用。
+2. 要使用 AI，打开插件的 **模型与对话** 设置，填写服务地址、API 密钥和模型 ID，按服务端协议选择 **OpenAI · Chat Completions**、**OpenAI · Responses** 或 **Anthropic · Messages**，点击 **测试连接**。这里也可以调整回答语言、温度、上下文字符上限和输出长度。
+3. 打开一篇 Markdown 笔记或文本型 PDF，运行 **问这篇文档**。按 Enter 发送，Shift+Enter 换行。下次运行 **打开 AI 对话面板**，即可回到上次选中的有内容会话。
 
-Enable **AI 工作台** under Settings → Community plugins, or reload the plugin to use an updated build.
+要一起安装配套主题，在部署命令中加入 `--with-theme`，然后到「设置 → 外观 → 主题」选择 **AI 工作台**。只安装主题可用 `--theme-only`。如果 Vault 使用自定义配置目录，可直接指定插件目录，例如 `npm run deploy -- "/path/to/vault/.custom-config/plugins/ai-reader"`。
 
-## Configure
+## 架构图
 
-Settings → **AI 工作台** → **模型与对话**:
+Obsidian 通过一个插件入口加载工作台。宿主 `MakeMDPlugin` 来自已合入仓库的 Make.md 源码，负责工作区生命周期，并挂载 AI Reader、首页和编辑工具栏。主题由 Obsidian 的外观系统独立加载。
 
-| Field | Notes | Example |
-|---|---|---|
-| API format | `chat-completions`, `responses`, or `anthropic` | OpenAI `/chat/completions` |
-| Base URL | Root endpoint; a bare host gets `/v1`, `http` is upgraded to `https` | `https://api.openai.com/v1` |
-| API Key | Your key | `sk-…` |
-| Model | Model name | `gpt-5` · `deepseek-chat` · `claude-opus-5-5` |
-| Output language | Reply language | 中文 / English / 日本語 |
-| Temperature | Sampling temperature | `0.3` |
-| Max characters | Upper bound on injected body text | `60000` |
-| Max output tokens | `0` = no limit | `0` |
-| Serper API Key | Enables `web_search` (serper.dev); empty = only `web_fetch` | `…` |
-
-Use **Test connection** to check the setup.
-
-## Usage
-
-1. The ribbon **bot** icon or **打开 AI 对话面板** resumes your last conversation. To ask about a specific Markdown note or PDF, use its file menu or run **问这篇文档**.
-2. Choose a starter question or type your own. Enter sends and Shift+Enter inserts a line break. Ordinary Q&A uses read-only document tools. Click a citation to select its passage. If the source has changed, the reader checks the saved excerpt against the current document before jumping.
-3. Click **应用划线 / 应用批注** to write a suggested highlight into the note or PDF. Tab from an applied highlight to its undo button. For a batch reading run, reopen its conversation to undo the recorded annotations.
-4. Select text → popup / right-click for **问 AI / 解释 / 翻译**.
-5. Open **阅读工具和快捷提问** beside the model selector for **总结全文** or **阅读并标注重点章节**. Enabling **深读** changes the reading action to **深读并标注全文**.
-6. Open **对话选项 → 将对话存为笔记** to save the conversation to a sibling note.
-7. In a Markdown editor, run **插入目录（当前章节）** or **插入目录（仅下一层标题）** to insert links to the headings below the cursor.
-8. Select text and choose **选色高亮** from the editor menu, or run a color command directly. To erase a manual highlight, place the cursor inside it and run **移除手动高亮**. Both tools work offline.
-
-Home and the chat panel both resume the last selected conversation with content. Interrupted questions keep their quoted passage and the partial reply for retry. The title above the chat opens searchable recent conversations. Filter by the document named on the filter button, or use **+** for another conversation about the same source. Browsing other notes keeps the conversation and streaming reply in place. Choose **引用到当前对话** on selected Markdown text to bring a passage into the composer. Conversation files are stored under `<config>/plugins/ai-reader/conversations/`. Existing histories in the old cache are imported on first use.
-
-Run **插入或转换提示块** or use the editor context menu to wrap selected lines in a native Obsidian callout. On a callout header the command changes its type while preserving the title and fold state. **管理提示块样式** assigns a color and icon to a built-in or custom type.
-
-Right-click an image in a note or an image file in the vault to copy its source link or Markdown embed. Local attachments use an Obsidian link and can open in a new tab. Remote images retain their original URL.
-
-With the cursor inside a Markdown table, use **整理当前 Markdown 表格**, sort by the current column, or move the active row or column. Formatting uses the MIT-licensed Advanced Tables engine. **查找库中未完成待办** searches indexed unchecked items and opens the selected line. **浮窗编辑本文引用的笔记** opens a linked Markdown note in an editable Obsidian window.
-
-For a local PNG or JPEG, **保存压缩的 WebP 副本** saves a smaller static copy beside the original (quality 85%, up to 4096 px on the long edge). Existing attachments and embeds keep their paths.
-
-Existing `cardlink` blocks render directly. Use **粘贴为链接卡片** or **将网址转换为链接卡片** in a Markdown editor to create cards. AI Reader imports the original plugins’ display and paste preferences on first use.
-
-Click the ribbon **house** or run **回到首页** to return to the vault homepage. AI Reader reuses an open tab when possible. By default it follows Obsidian’s specific startup file, falling back to `Home.md`. **将当前文件或空间设为首页** sets a workspace override for the shortcut. Choose the startup file in Obsidian’s **Files and links** settings.
-
-The [research homepage template](templates/research-home.md) opens with document selection and conversation history above a native Base. The `studio` block accepts a one-line personal motto. The illustrated notebook links to your three recent documents. Its download button saves a standalone SVG to the vault’s attachment folder. **知识脉冲** shows a daily heatmap, a 28-day sparkline and a weekly breakdown of notes and AI conversations. Choose 90 days or a year, then select a date to open the underlying notes or resume a conversation. Each Markdown file and saved conversation counts once on its latest update date. Earlier edits to the same item disappear from this snapshot. Visible charts share one index of in-memory file metadata. The first batch runs when the chart comes into view, with remaining batches scheduled during idle time. To embed this chart in any other note, add an `ai-reader-home` fenced code block containing the single word `pulse`.
-
-Copy [工作台.base](templates/工作台.base) to `Bases/工作台.base` in your vault. The shelf shows eight recently modified research notes and includes views for the full collection and drawings. The workspace column stacks below the shelf in narrow panes. The shortcut bar keeps four links visible, with the remainder under **更多**. **管理置顶网址** edits their labels, URLs and order. The `ai-reader-home` block checks a manually configured local Streamable HTTP MCP endpoint on opening or refresh. The status includes the check time. The gear saves the endpoint on this device. A successful handshake confirms that the MCP server responds. Agent access to vault notes depends on the server's own permissions and tools.
-
-## How it works
-
-```
-active note → parseMarkdownBlocks → blocks with line + char offsets → [B<id> L<line>]
-      │  injected into the system prompt (cite with [B<id>], propose
-      │  annotations with [[hl:id]] / [[note:id|text]], view images with [[fig:id]])
-      ▼
-  streaming reply → Obsidian MarkdownRenderer
-      ├─ [B<id>]     → line badge → scroll + flash the sentence
-      └─ [[hl|note]] → button     → <mark data-air> + %% note %% written into the note
+```mermaid
+flowchart LR
+    obs["Obsidian 桌面端"] --> host["ai-reader 插件宿主<br/>MakeMDPlugin"]
+    obs --> theme["可选主题<br/>AI 工作台"]
+    host --> spaces["Make.md 工作区<br/>Spaces · Flow · 属性"]
+    host --> reader["AI Reader<br/>对话 · 引用 · 批注"]
+    host --> home["研究首页<br/>书架 · 知识脉冲"]
+    host --> toolbar["编辑工具栏<br/>Editing Toolbar"]
+    spaces --> index["空间文件与 MDB<br/>索引 Worker"]
+    reader --> commands["编辑命令<br/>表格 · 表情 · 链接卡片"]
+    reader --> chats[("会话 JSON 与目录")]
+    home --> bases["Obsidian 原生 Bases"]
+    home -.->|读取会话目录| chats
 ```
 
-## Build & test
+空间表由 Make.md 的 MDB 层处理，首页书架嵌入 Vault 里的原生 `.base` 文件。首页从会话目录读取活动与上次选中的会话，阅读器负责恢复对话正文。宿主、阅读器和性能测量方法分别见 [插件入口](src/main.ts)、[AI Reader 模块](src/ai-reader/plugin.ts) 和 [架构与性能报告](docs/architecture.md)。
 
-```bash
-npm run build     # tsc --noEmit + esbuild → main.js
-npm test          # reader, workspace, annotation and deployment tests
-node test/bench-reader.js  # local retrieval and formula benchmarks using the test bundle
+## 阅读、引用与会话
+
+| 想做的事 | 操作与结果 |
+| --- | --- |
+| 核对回答 | 普通问答只读原文。点击引用，Markdown 编辑器会选中对应句子，PDF 会跳到对应页。原文变动后会重新核对，无法唯一定位或缺少来源快照的引用会提示复核。 |
+| 深读论文 | 阅读器先提供有长度上限的文档片段，模型可以按章继续读取，也可以按 ID 补读 Markdown 公式和表格。嵌入图片可交给支持视觉的模型解读。需要外部资料时可抓取网页，配置 Serper 密钥后可联网搜索。 |
+| 标注原文 | 点击回答中的 **应用划线** 或 **应用批注**。也可运行 **阅读并标注文档** 让 AI 标注重点章节，开启 **深读** 后会尝试通读全文并显示实际覆盖范围。Markdown 使用带标识的 `<mark>`，PDF 写入标准高亮。回到发起批量标注的会话即可撤销。 |
+| 带着选文追问 | 选中一段文字，可引用到当前对话、解释或翻译。阅读工具也能结合笔记里已有的高亮和批注生成摘要。 |
+| 找回或导出对话 | 点击对话标题，按话题或文档名搜索历史。**＋** 为同一来源开启新会话。请求中断后可回到原回合重试。在 **对话选项 → 将对话存为笔记** 可导出到原文旁边。 |
+
+每段对话独立保存在 Vault 的 `<配置目录>/plugins/ai-reader/conversations/<id>.json`，旧版聊天缓存会在首次使用时导入。需要将模型配置保存在 Vault 外时，可在插件目录创建名为 `reader-settings.local.json` 的符号链接，指向本机的私有配置文件。
+
+## 配置研究首页
+
+1. 把 [研究首页模板](templates/research-home.md) 复制到 Vault，命名为 `研究首页.md`，把 [工作台.base](templates/工作台.base) 复制到 Vault 的 `Bases/工作台.base`，并启用 Obsidian 核心插件 **Bases**。
+2. 打开这篇笔记，运行 **将当前文件或空间设为首页**。之后 **回到首页** 会复用已打开的标签。若未设置工作台首页，命令优先使用 Obsidian 指定的启动文件，其次查找库根目录的 `Home.md`。要让 Obsidian 启动时也打开它，在「设置 → 文件与链接」中将启动文件指定为该笔记。
+3. 在模板的 `studio` 下一行改座右铭，用 **管理置顶网址** 调整链接和顺序。研究书架展示最近更新的 8 篇匹配笔记。默认收录文件名以 `notes@` 开头的 Markdown，以及 `type` 为 `reading-note`、`paper`、`paper-note` 或 `model-note` 的 Markdown。可在 `.base` 中修改筛选规则。
+
+书本插画可以打开最近文档，也可以导出为 SVG。**知识脉冲**提供 90 天和一年视图，点击日期可查看对应笔记和对话。每项按最近一次更新时间计数，因此同一篇笔记再次编辑后会移到新日期。在其他笔记中也可嵌入这张图表。
+
+```ai-reader-home
+pulse
 ```
 
-## License
+首页的 **Obsidian MCP** 面板可以检查本机已有的 Streamable HTTP 端点。点设置图标填写回环地址，刷新即可查看握手结果。其他 Agent 能读取哪些笔记，由该 MCP 服务的工具与权限决定。
 
-The reading workflow originated in AI Reader for Zotero. The project uses the [Apache License 2.0](LICENSE). The bundled Make.md sources retain their [MIT license](THIRD_PARTY_LICENSES/MAKE-MD-MIT.txt).
+## 编辑工具与外部插件
 
-The editor command **插入表情** inserts Unicode. The optional Twitter Emoji rendering uses [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter and contributors under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+| 工具 | 在工作台中的用法 |
+| --- | --- |
+| Editing Toolbar | 在 **AI 工作台 · 编辑工具栏** 配置按钮、位置和快捷键。保留原有 `editing-toolbar:` 命令 ID，首次可导入旧配置。独立版启用时由独立版运行。 |
+| 表格、目录与高亮 | 在 Markdown 表格中运行 **整理当前 Markdown 表格**，或移动行列、按列排序。可按当前章节插入目录，也可对选区使用 **选色高亮**。 |
+| 表情、链接、提示块与图片 | 可插入 Unicode 表情、粘贴链接卡片、转换提示块。图片菜单支持复制链接或嵌入语法，也可将本地 PNG/JPEG 保存为 WebP 副本。 |
+| 待办与关联笔记 | **查找库中未完成待办** 可跳到任务所在行。**浮窗编辑本文引用的笔记** 可在独立窗口编辑关联文档。 |
+| Notebook Navigator、Canvas、Excalidraw、PDF++ | Notebook Navigator 可继续承担日常文件导航。关闭 Make.md 导航树后，**浏览空间** 使用空间选择器。**打开图板** 通过 Obsidian 打开 Canvas 或 Excalidraw 文件。PDF++ 可读取工作台写入的标准 PDF 批注。 |
 
-### Editing Toolbar
+## 本地开发
 
-AI Reader hosts the editable toolbar from [Editing Toolbar 4.1.14](https://github.com/PKM-er/obsidian-editing-toolbar/tree/5fdb0fe04e646a2eb18e7e065fe4273f5715aca7). Its locally maintained sources and MPL-2.0 license are in `vendor/editing-toolbar/`. Open **AI 工作台 · 编辑工具栏** in Settings to change buttons, positions, or shortcuts. Existing `editing-toolbar:…` command IDs and the toolbar's provider settings remain compatible. The first load imports the standalone plugin's data when the host has no `editing-toolbar.json`. An enabled standalone copy takes precedence until the next AI Reader load after disabling it.
+`npm test` 运行工作区、阅读器、批注和部署回归。`npm run build` 执行 TypeScript 检查并生成桌面插件产物。部署脚本向插件目录安装 `main.js`、`styles.css` 和 `manifest.json`。更新后重新加载插件即可使用新构建。只有一个已登记的 Vault 时可直接运行 `npm run deploy`。测试完成后可用 `node test/bench-reader.js` 复测检索与公式基准。
+
+## 许可证
+
+项目采用 [Apache-2.0](LICENSE)。阅读工作流源自 AI Reader for Zotero。内置 Make.md 和 Advanced Tables 引擎分别保留各自的 [Make.md MIT 许可证](THIRD_PARTY_LICENSES/MAKE-MD-MIT.txt) 与 [Advanced Tables MIT 许可证](THIRD_PARTY_LICENSES/md-advanced-tables.txt)。托管的 Editing Toolbar 4.1.14 保留 [MPL-2.0](vendor/editing-toolbar/LICENSE)。可选的 Twitter 风格表情使用 Twitter 及贡献者制作的 [Twemoji](https://github.com/jdecked/twemoji) 图形，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授权。

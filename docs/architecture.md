@@ -2,22 +2,7 @@
 
 **Make.md 已经合入工作台源码，并构成插件宿主。** Obsidian 按 manifest 中的 ID `ai-reader` 加载 `main.js`，其默认导出是从 Make.md 演化来的 `MakeMDPlugin`。这个类直接创建工作区引擎、注册首页，再通过 `new AIReaderPlugin(this)` 挂载文档对话与编辑命令。Editing Toolbar 单独作为子组件托管。主题「AI 工作台」由 Obsidian 的外观系统加载。[插件清单](../manifest.json) · [宿主入口](../src/main.ts) · [构建入口](../esbuild.config.mjs) · [独立主题](../themes/AI%20工作台)
 
-```mermaid
-flowchart TD
-    O[Obsidian] --> H["ai-reader 宿主 · MakeMDPlugin"]
-    O --> T["AI 工作台主题"]
-    H --> W["内置 Make.md：SpaceManager 与 Superstate"]
-    W --> S["Spaces、导航、Flow、上下文视图"]
-    W --> DB["MDB 数据库、文件适配器、索引 Worker"]
-    H --> R["AI Reader：对话、引用、批注"]
-    H --> E["Editing Toolbar：托管子组件"]
-    H --> D["Homepage 返回入口、工作台首页"]
-    R --> U["已迁入的编辑命令：表情、链接卡片、表格等"]
-    R --> C["会话目录与独立 JSON"]
-    D --> P["知识脉冲"]
-    C -->|目录变化| P
-    D -->|嵌入书架| B["Obsidian 原生 Bases"]
-```
+[查看 README 中的架构图](../README.md#架构图)。
 
 ## Make.md 在哪里运行，数据归谁管
 
