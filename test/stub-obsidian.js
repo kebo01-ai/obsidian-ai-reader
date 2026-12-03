@@ -39,6 +39,9 @@ module.exports = {
     open() { this.app.modal = this; this.onOpen(); }
     close() { this.modalEl.remove(); }
   },
+  MarkdownRenderChild: class {
+    constructor(el) { this.containerEl = el; }
+  },
   Component: class { load() {} unload() {} },
   ItemView: Dummy,
   Plugin: Dummy,

@@ -1,0 +1,39 @@
+/* Hallmark · app screen · editorial index · Obsidian theme tokens, native Markdown links. */
+/* The warm cover and two personal lines carry the page. Service controls take one quiet row. */
+.air-homepage, .air-home-controls, .air-home-pin-editor, .air-home-endpoint {
+  --home-ink: var(--text-normal);
+  --home-muted: var(--text-muted);
+  --home-rule: var(--background-modifier-border);
+  --home-hover: var(--background-modifier-hover);
+  --home-focus: var(--interactive-accent);
+  --home-reading-face: var(--font-text);
+  --home-ui-face: var(--font-interface);
+}
+.air-homepage.markdown-preview-view .inline-title { display: none; }
+.air-homepage.markdown-preview-view .markdown-preview-sizer { max-width: 48rem; margin-inline: auto; }
+.air-homepage.markdown-preview-view h1 { color: var(--home-ink); font: 650 2.45em/1.22 var(--home-reading-face); margin-block: .65em .22em; overflow-wrap: break-word; }
+.air-homepage.markdown-preview-view h2 { font: 600 1.1em/1.4 var(--home-ui-face); margin-block: 1.9em .45em; }
+.air-homepage.markdown-preview-view .el-h1 + .el-p p { color: var(--home-muted); margin-block: 0 1.25em; }
+.air-homepage.markdown-preview-view ul:has(> li > a.external-link) { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 9rem),1fr)); gap: 4px 16px; }
+.air-homepage.markdown-preview-view ul:has(> li > a.external-link) > li { margin: 0; padding: 0; min-width: 0; }
+.air-homepage.markdown-preview-view li:has(> a.external-link) > .list-bullet { display: none; }
+.air-homepage.markdown-preview-view li > a.external-link { display: block; padding: 12px 25px 12px 3px; border-bottom: 1px solid var(--home-rule); background-position: right 6px center; color: var(--home-ink); text-decoration: none; font: 550 1.05em/1.45 var(--home-ui-face); overflow-wrap: anywhere; }
+.air-homepage.markdown-preview-view li > a.external-link:hover { background-color: var(--home-hover); }
+.air-home-controls { font-family: var(--home-ui-face); padding-block: 3px 16px; }
+.air-home-controls button.air-home-manage { display: inline-flex; align-items: center; gap: 7px; padding: 5px 7px; border: 0; box-shadow: none; background: transparent; font-size: var(--font-ui-small); color: var(--home-muted); }
+.air-home-manage svg { width: 15px; height: 15px; vertical-align: middle; }
+.air-home-controls button.air-home-manage:hover { background: var(--home-hover); color: var(--home-ink); }
+.air-home-service { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--home-rule); padding-block-start: 16px; margin-block-start: 28px; }
+.air-home-service-icon { flex: none; color: var(--home-muted); margin-inline-end: 4px; }
+.air-home-service-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.air-home-service-info strong { color: var(--home-ink); font-size: var(--font-ui-medium); }
+.air-home-service-state, .air-home-endpoint small { color: var(--home-muted); font-size: var(--font-ui-small); }
+.air-home-service-state[data-state=ready] { color: var(--text-success); }
+.air-home-service-state[data-state=error] { color: var(--text-error); }
+.air-home-service-state[data-state=auth] { color: var(--text-warning); }
+.air-home-edit-row { display: flex; align-items: center; gap: 6px; padding-block: 7px; border-bottom: 1px solid var(--home-rule); }
+.air-home-edit-fields { display: flex; flex-wrap: wrap; flex: 1; min-width: 0; gap: 5px; }
+.air-home-edit-fields input { width: 100%; min-width: 0; flex: 1 1 9rem; }
+.air-home-edit-actions { display: flex; flex: none; }
+.air-home-endpoint input { display: block; width: 100%; margin-block: 6px; }
+:is(.air-home-controls,.air-homepage,.air-home-edit-row,.air-home-endpoint) :is(a,button,input):focus-visible { outline: 2px solid var(--home-focus); outline-offset: 2px; }

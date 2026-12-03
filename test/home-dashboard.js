@@ -1,0 +1,61 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const http = require("node:http");
+
+module.exports = async ({readPins, updatePins, validatePin, localEndpoint, probeMcp, registerHomeDashboard, TFile}) => {
+  const note = fs.readFileSync(path.join(__dirname,"../templates/research-home.md"),"utf8");
+  const {pins, original} = readPins(note);
+  assert.equal(pins.length,3);
+  const replacement = [pins[2], validatePin("A [B] _(C)", "https://example.org/wiki/A_(B)")];
+  assert.deepEqual(readPins(updatePins(note,original,replacement)).pins,replacement);
+  assert.equal(readPins(updatePins(note,original,[])).pins.length,0);
+  assert.throws(()=>updatePins(note,original,[pins[0],pins[0]]),/重复/);
+  assert.throws(()=>updatePins(note.replace("GitHub","Other"),original,[]),/其他窗口/);
+  assert.throws(()=>readPins(note.replace("- [GitHub]","> Intro\n- [GitHub]")),/其他 Markdown/);
+  assert.throws(()=>validatePin("x","javascript:void(0)"));
+  for (const bad of ["https://example.org/mcp","http://127.0.0.1.evil.net","http://user:pass@localhost","http://localhost/mcp?token=secret"]) {
+    assert.throws(()=>localEndpoint(bad));
+  }
+  assert.equal(localEndpoint("http://[::1]:3333/mcp").hostname,"[::1]");
+
+  const seen=[];
+  const result={jsonrpc:"2.0",id:1,result:{protocolVersion:"2025-11-25",capabilities:{},
+    serverInfo:{name:"fixture",version:"1"}}};
+  const server=http.createServer(async(req,res)=>{
+    let text="";for await(const part of req)text+=part;
+    const body=text?JSON.parse(text):{};
+    seen.push([req.method,body.method,req.headers["mcp-session-id"]]);
+    if(req.method==="DELETE"||body.method==="notifications/initialized"){res.writeHead(202).end();return;}
+    if(req.url==="/auth"){res.writeHead(401).end();return;}
+    if(req.url==="/other"){res.writeHead(200,{"content-type":"text/html"}).end("ok");return;}
+    if(req.url==="/slow"){return;}
+    if(req.url==="/events"){
+      res.writeHead(200,{"content-type":"text/event-stream","mcp-session-id":"test"});
+      res.write(": keepalive\r\n\r\n");res.write("event: message\r\ndata: "+JSON.stringify(result)+"\r\n\r\n");return;
+    }
+    res.writeHead(200,{"content-type":"application/json","mcp-session-id":"test"}).end(JSON.stringify(result));
+  });
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));
+  try {
+    const base="http://127.0.0.1:"+server.address().port;
+    for(const route of ["/json","/events"]){
+      seen.length=0;
+      assert.equal((await probeMcp(base+route,new AbortController().signal)).state,"ready");
+      assert.deepEqual(seen,[["POST","initialize",undefined],["POST","notifications/initialized","test"],["DELETE",undefined,"test"]]);
+    }
+    assert.equal((await probeMcp(base+"/auth",new AbortController().signal)).state,"auth");
+    assert.equal((await probeMcp(base+"/other",new AbortController().signal)).state,"error");
+    const cancel=new AbortController();
+    const check=probeMcp(base+"/slow",cancel.signal);cancel.abort();assert.equal((await check).state,"error");
+  } finally {server.closeAllConnections();await new Promise(r=>server.close(r));}
+
+  let processor, child;
+  const file=Object.assign(new TFile(), {path:"Home.md"});
+  registerHomeDashboard({app:{vault:{getAbstractFileByPath:()=>file}},registerMarkdownCodeBlockProcessor(lang,fn){
+    assert.equal(lang,"ai-reader-home");processor=fn;
+  }});
+  processor("",{}, {sourcePath:file.path,addChild:c=>child=c});
+  assert.ok(child);
+  console.log("Homepage pins, concurrent edits, local MCP JSON/SSE handshakes, cleanup and cancellation OK");
+};

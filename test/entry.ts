@@ -37,3 +37,6 @@ export { ToolbarSettingsStore } from "../src/ai-reader/toolbar-settings";
 
 export { Conversations } from "../src/ai-reader/conversations";
 export { legacyCacheKey } from "../src/persist";
+export { readPins, updatePins, validatePin } from "../src/ai-reader/home-pins";
+export { localEndpoint, probeMcp } from "../src/ai-reader/home-mcp";
+export { registerHomeDashboard } from "../src/ai-reader/home-dashboard";
