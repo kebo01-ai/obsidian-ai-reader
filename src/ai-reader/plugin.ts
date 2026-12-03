@@ -1,9 +1,10 @@
-import { App, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { App, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { AIReaderSettings, DEFAULT_SETTINGS, ChatMessage } from "../types";
 import { LLM } from "../llm";
 import { Annotator } from "../annotate";
 import { PdfAnnotator } from "../pdf-annotate";
 import { MarkdownBlocks } from "./markdown-blocks";
+import { Conversations } from "./conversations";
 import { Persist } from "../persist";
 import { AIReaderView, VIEW_TYPE } from "../view";
 import { AIReaderSettingTab } from "../settings";
@@ -37,7 +38,8 @@ export default class AIReaderPlugin {
   pdfAnnotator!: PdfAnnotator;
   persist!: Persist;
 
-  // in-memory stores keyed by file path (ported from the AIReader object fields)
+  conversations!: Conversations;
+  // Transient view state is isolated by conversation ID.
   chatStore: Map<string, ChatMessage[]> = new Map();
   markdownBlocks!: MarkdownBlocks;
   private disposed = false;
@@ -60,6 +62,10 @@ export default class AIReaderPlugin {
     this.pdfAnnotator = new PdfAnnotator(this.app.vault);
     this.persist = new Persist(this.app, "ai-reader", "obsidian-ai-reader");
 
+    this.conversations = new Conversations(this.app, this.manifest.id);
+    this.host.registerEvent(this.app.vault.on("rename", (file, old) => {
+      void this.conversations.rename(old, file.path).catch(e => new Notice("更新对话来源失败：" + e.message));
+    }));
     this.markdownBlocks = new MarkdownBlocks(this.app.vault, this.persist);
     this.host.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new AIReaderView(leaf, this));
     this.host.registerEvent(this.app.vault.on("modify", file => {
@@ -69,8 +75,24 @@ export default class AIReaderPlugin {
     this.host.addSettingTab(new AIReaderSettingTab(this.app, this));
 
     this.host.addCommand({ id: "open-panel", name: "打开 AI Reader 面板", callback: () => this.activateView() });
-    this.host.addCommand({ id: "summarize", name: "总结当前文档", callback: async () => { const v = await this.activateView(); v?.send("请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", { broad: true }); } });
-    this.host.addCommand({ id: "agent-annotate", name: "通读并标注全文", callback: async () => { const v = await this.activateView(); v?.agentAnnotate(); } });
+    const documentCommand = (id: string, name: string, run?: (view: AIReaderView) => void) => {
+      this.host.addCommand({id, name, checkCallback: checking => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || !["md", "pdf"].includes(file.extension)) return false;
+        if (!checking) void this.activateView(file).then(view => {
+          if (view?.activePath() === file.path) run?.(view);
+        });
+        return true;
+      }});
+    };
+    documentCommand("ask-document", "问这篇文档");
+    documentCommand("summarize", "总结当前文档", view => view.send("请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", {broad: true}));
+    documentCommand("agent-annotate", "通读并标注全文", view => view.agentAnnotate());
+    this.host.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (file instanceof TFile && ["md","pdf"].includes(file.extension)) {
+        menu.addItem(i => i.setTitle("问这篇文档").setIcon("bot").onClick(() => this.activateView(file)));
+      }
+    }));
 
     registerEditorTools(this.host);
     registerCallouts(this.host, this.editorPreferences);
@@ -95,7 +117,7 @@ export default class AIReaderPlugin {
   async activateView(file?: TFile): Promise<AIReaderView | null> {
     if (this.disposed) return null;
     const { workspace } = this.app;
-    const preferred = file ?? workspace.getActiveFile();
+    const preferred = workspace.getActiveFile();
     let leaf: WorkspaceLeaf | null = null;
     const existing = workspace.getLeavesOfType(VIEW_TYPE);
     if (existing.length) leaf = existing[0];
@@ -103,7 +125,8 @@ export default class AIReaderPlugin {
     if (leaf) await workspace.revealLeaf(leaf);
     const view = leaf?.view;
     if (this.disposed || !(view instanceof AIReaderView)) return null;
-    await view.refresh(preferred);
+    if (file) await view.askDocument(file);
+    else await view.refresh(preferred);
     return this.disposed ? null : view;
   }
 

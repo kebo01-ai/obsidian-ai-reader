@@ -18,7 +18,14 @@ module.exports = {
   } },
   setIcon: (el, icon) => { el.textContent = ""; el.setAttribute("data-icon", icon); },
   SuggestModal: class {
-    constructor(app) { this.app = app; this.limit = 100; }
+    constructor(app) {
+      this.app = app; this.limit = 100;
+      if (globalThis.document?.body?.createDiv) {
+        this.modalEl = document.body.createDiv();
+        this.inputEl = this.modalEl.createEl("input");
+        this.resultContainerEl = this.modalEl.createDiv();
+      }
+    }
     setPlaceholder() {}
     open() { this.app.modal = this; }
   },

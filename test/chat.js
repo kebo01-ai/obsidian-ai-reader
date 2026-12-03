@@ -8,7 +8,7 @@ function deferred() {
   return {promise, resolve, reject};
 }
 
-module.exports = async function chatTests({AIReaderView, httpStreamLines, Persist}) {
+module.exports = async function chatTests({AIReaderView, httpStreamLines, Conversations}) {
   const {document, HTMLElement} = parseHTML("<html><body></body></html>");
   function create(tag, options = {}) {
     const el = this.ownerDocument.createElement(tag);
@@ -32,10 +32,12 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
   const old = Object.fromEntries(["document", "NodeFilter", "createDiv"].map(key => [key, globalThis[key]]));
   Object.assign(globalThis, {document, NodeFilter, createDiv(cls) { const el = document.createElement("div"); el.className = cls; return el; }});
   try {
-    const file = name => ({name: name + ".md", basename: name, path: name + ".md", stat: {mtime: 1}});
+    const file = name => ({name: name + ".md", extension: "md", basename: name, path: name + ".md", stat: {mtime: 1}});
     const a = file("Alpha"), b = file("Beta");
     let active = a;
+    const app = require("./conversations").appFixture([a, b]);
     const plugin = {
+      conversations: new Conversations(app, "fixture"),
       settings: {apiKey: "fixture", model: "fixture"}, chatStore: new Map(), markdownBlocks: {get: async () => [{id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15}]},
       drafts: new Map(), histSummary: new Map(), llm: {fmt: () => "chat", systemPrompt: text => text},
       persist: {loadChat: async () => [], saveChat: async () => {}, loadBlocks: async () => [
@@ -46,8 +48,8 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
     view.contentEl = document.body.createDiv();
     view.registerEvent = () => {};
     const workspaceEvents = new Map();
-    view.app = {workspace: {on(name, listener) { workspaceEvents.set(name, listener); }, getActiveViewOfType: () => active && {file: active},
-      getMostRecentLeaf: () => null, iterateAllLeaves() {}}, vault: {on() {}}};
+    view.app = {...app, workspace: {getActiveFile: () => active, on(name, listener) { workspaceEvents.set(name, listener); }, getActiveViewOfType: () => active && {file: active},
+      getMostRecentLeaf: () => null, iterateAllLeaves() {}}, vault: {...app.vault, on() {}}};
     const el = selector => view.contentEl.querySelector(selector);
     const type = text => { const input = el("textarea"); input.value = text; input.oninput(); };
     const key = opts => {
@@ -96,13 +98,20 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
     assert.equal(key({keyCode: 229}), undefined);
     assert.equal(key({shiftKey: true}), undefined);
     assert.equal(el("textarea").value, "为什么");
+    const original = plugin.conversations.lastId;
     active = b;
-    await view.refresh();
+    await workspaceEvents.get("file-open")();
+    assert.equal(view.activePath(), a.path);
+    assert.equal(el("textarea").value, "为什么");
+    view.quoteIntoComposer("跨文档原文", b.path);
+    assert.match(el(".air-quote span").textContent, /Beta.md.*跨文档原文/s);
+    view.quoteIntoComposer("原文 A");
+    await view.askDocument(b);
     assert.equal(el("textarea").value, "");
     assert.ok(el(".air-quote").hidden);
     type("Beta draft");
     active = a;
-    await view.refresh();
+    await view.askDocument(a);
     assert.equal(el("textarea").value, "为什么");
     assert.equal(el(".air-quote span").textContent, "原文 A");
 
@@ -110,6 +119,7 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
     key({});
     assert.equal(el("textarea").value, "为什么");
     plugin.settings.apiKey = "fixture";
+    view.quoteIntoComposer("选自另一篇的原文", b.path);
     const turn = deferred();
     let request, abort;
     plugin.llm.streamAnswer = async (messages, _tools, delta, _stop, _meta, signal) => {
@@ -117,7 +127,7 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
     };
     assert.ok(key({}));
     await tick();
-    assert.match(request.at(-1).content, /原文 A[\s\S]*为什么/);
+    assert.match(request.at(-1).content, /Beta.md[\s\S]*选自另一篇的原文[\s\S]*为什么/);
     type("下一问");
     key({});
     assert.equal(el("textarea").value, "下一问");
@@ -125,7 +135,7 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
     assert.ok(abort.aborted);
     turn.reject(new Error("stream aborted"));
     await tick();
-    const hist = plugin.chatStore.get(a.path);
+    const hist = plugin.chatStore.get(original);
     assert.equal(hist.length, 2);
     assert.match(hist.at(-1).content, /一部分[\s\S]*已停止/);
 
@@ -147,28 +157,30 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
     await tick();
     active = b;
     await view.refresh();
+    assert.equal(view.activePath(), a.path);
+    assert.equal(view.streaming, true);
+    oldTurn.resolve({text: "继续回答 A", calls: []});
+    await sendingA;
+    assert.equal(hist.at(-1).content, "继续回答 A");
+    await view.askDocument(b);
     assert.equal(el("textarea").value, "Beta draft");
     plugin.llm.streamAnswer = () => newTurn.promise;
     const sendingB = view.send("Beta in flight");
     await tick();
-    oldTurn.resolve({text: "过期", calls: []});
-    await sendingA;
-    assert.ok(view.streaming);
-    assert.doesNotMatch(view.contentEl.textContent, /过期/);
     newTurn.resolve({text: "Beta answer", calls: []});
     await sendingB;
-    assert.equal(plugin.chatStore.get(b.path).at(-1).content, "Beta answer");
-    assert.equal(hist.length, 2);
+    assert.equal(plugin.chatStore.get(plugin.conversations.lastId).at(-1).content, "Beta answer");
+    assert.equal(hist.length, 4);
 
     for (let i = 0; i < 22; i++) hist.push({role: i % 2 ? "assistant" : "user", content: String(i)});
     active = a;
     plugin.llm.callLLM = async () => "早期摘要";
-    await view.refresh();
+    await view.askDocument(a);
     await view.send("长对话之后");
-    assert.equal(hist.length, 26);
+    assert.equal(hist.length, 28);
     assert.equal(hist[0].role, "user");
     active = b;
-    await view.refresh();
+    await view.askDocument(b);
     const pendingRenders = deferred();
     let startedRenders = 0, unloadedRenders = 0;
     globalThis.fixtureMarkdownRender = async (path, owner) => {
@@ -179,11 +191,11 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
     };
     try {
       active = a;
-      const restoring = view.refresh();
+      const restoring = view.askDocument(a);
       await tick();
       assert.equal(startedRenders, 4);
       active = b;
-      await view.refresh();
+      await view.askDocument(b);
       assert.equal(unloadedRenders, 4);
       pendingRenders.resolve();
       await restoring;
@@ -193,21 +205,29 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Persis
       delete globalThis.fixtureMarkdownRender;
     }
     await view.onClose();
-    const writes = [];
-    const firstWrite = deferred();
-    const persistence = new Persist({vault: {configDir: ".obsidian", adapter: {
-      exists: async () => true,
-      write: async (_path, data) => {
-        if (!writes.length) await firstWrite.promise;
-        writes.push(JSON.parse(data).messages.length);
-      },
-    }}}, "fixture");
-    const saving = persistence.saveChat("A", hist);
-    const clearing = persistence.saveChat("A", []);
+    const second = new AIReaderView({}, plugin);
+    second.app = view.app;
+    second.contentEl = document.body.createDiv();
+    second.registerEvent = () => {};
+    active = a;
+    await second.onOpen();
+    assert.equal(second.activePath(), b.path);
+    assert.match(second.contentEl.textContent, /Beta answer/);
+    await second.askDocument(b, true);
+    assert.equal(second.contentEl.querySelectorAll(".air-msg").length, 0);
+    assert.equal(plugin.conversations.recent(b.path).length, 2);
+    await second.contentEl.querySelector(".air-history").onclick();
+    const picker = second.app.modal;
+    assert.equal(picker.getSuggestions("beta.md").length, 2);
+    assert.equal(picker.getSuggestions("为什么").length, 1);
+    picker.modalEl.querySelector(".air-history-filter").click();
+    assert.equal(picker.getSuggestions("beta.md").length, 0);
+    const [match] = picker.getSuggestions("为什么");
+    picker.onChooseSuggestion(match);
     await tick();
-    firstWrite.resolve();
-    await Promise.all([saving, clearing]);
-    assert.deepEqual(writes, [26, 0]);
+    assert.equal(second.activePath(), a.path);
+    assert.match(second.contentEl.querySelector(".air-history").textContent, /为什么/);
+    await second.onClose();
 
     // Stop before the provider sends even its first chunk.
     const received = deferred();

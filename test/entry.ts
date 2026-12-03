@@ -34,3 +34,6 @@ export { createFormulaContext, evaluateInScope } from "../src/makemd/core/utils/
 export { runFormulaNode, runFormulaWithContext } from "../src/makemd/core/utils/formula/parser";
 export { registerHomepage } from "../src/ai-reader/homepage";
 export { ToolbarSettingsStore } from "../src/ai-reader/toolbar-settings";
+
+export { Conversations } from "../src/ai-reader/conversations";
+export { legacyCacheKey } from "../src/persist";

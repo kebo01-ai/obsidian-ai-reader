@@ -15,7 +15,7 @@ export function registerSelectionUI(plugin: AIReaderPlugin) {
     const text = (editor.getSelection() || "").trim();
     if (!text || !plugin.settings.apiKey) return;
     const lang = plugin.settings.language || "中文";
-    menu.addItem((i) => i.setTitle("AI Reader：在侧栏问").setIcon("bot").onClick(() => quoteToSidebar(plugin, view.file, text)));
+    menu.addItem((i) => i.setTitle("AI Reader：引用到当前对话").setIcon("bot").onClick(() => quoteToSidebar(plugin, view.file, text)));
     menu.addItem((i) => i.setTitle("AI Reader：解释").setIcon("message-square").onClick(() => explainToSidebar(plugin, view.file, text)));
     menu.addItem((i) => i.setTitle("AI Reader：翻译").setIcon("languages").onClick(async () => {
       const ans = await plugin.llm.callLLM([{ role: "system", content: "You are a professional translator. Translate into " + lang + ". Output only the translation." }, { role: "user", content: text }]).catch((e) => "翻译失败：" + e.message);
@@ -46,8 +46,10 @@ function activeMarkdown(plugin: AIReaderPlugin): { view: MarkdownView; editor: E
 
 function quoteToSidebar(plugin: AIReaderPlugin, file: TFile | null, text: string) {
   if (!file) return;
-  plugin.activateView(file).then(view => {
-    if (view?.activePath() === file.path) view.quoteIntoComposer(text);
+  plugin.activateView().then(async view => {
+    if (!view) return;
+    if (!view.activePath()) await view.askDocument(file);
+    view.quoteIntoComposer(text, file.path);
   });
 }
 function explainToSidebar(plugin: AIReaderPlugin, file: TFile | null, text: string) {
@@ -67,7 +69,8 @@ export async function explainMessages(plugin: AIReaderPlugin, file: TFile | null
       ctx = buildRetrievedContext(blocks, text, Number(plugin.settings.maxChars) || 60000);
     } catch { /* The selected passage can still be explained on its own. */ }
   }
-  const hist = (file && plugin.chatStore.get(file.path)) || [];
+  const current = plugin.conversations.items.get(plugin.conversations.lastId);
+  const hist = (current && current.path === file?.path && plugin.chatStore.get(current.id)) || [];
   const sys = "You explain excerpts from academic papers/notes clearly and concisely in " + lang +
     ". 2-4 sentences. The context and prior conversation are BACKGROUND only — use them to stay consistent, but answer by explaining the selected passage directly. Do NOT comment on, apologise for, or correct earlier messages." +
     (ctx ? "\n\n## 相关段落\n" + ctx : "");

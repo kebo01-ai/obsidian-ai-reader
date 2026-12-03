@@ -1,5 +1,7 @@
 import { Component, Menu, Modal, setIcon, ItemView, MarkdownView, Notice, requestUrl, TFile, WorkspaceLeaf } from "obsidian";
 import type AIReaderPlugin from "./ai-reader/plugin";
+import { Conversation } from "./ai-reader/conversations";
+import { ConversationPicker } from "./ai-reader/conversation-picker";
 import { watchComposerLayout } from "./ai-reader/composer-layout";
 import { AppliedAnnotation, Block, ChatMessage, Section } from "./types";
 import { buildSections, figKind, locLabel, hasLoc } from "./source";
@@ -8,13 +10,13 @@ import { renderAssistant, RenderCtx } from "./render";
 import { agentTools, toolSchemas, execTool, ToolCtx, ToolBlockSpec } from "./agent";
 import { ApplyItem, CATEGORY_LABELS, colorForCategory } from "./annotate";
 import type { PdfSource } from "./pdf-annotate";
-import { isPdfView, extractPdfBlocks, pdfGoToPage } from "./pdf";
+import { isPdfView, extractPdfBlocks, extractStoredPdf, pdfGoToPage } from "./pdf";
 import { saveConversationToNote } from "./notes";
 import { webSearch, webFetch } from "./websearch";
 
 export const VIEW_TYPE = "ai-reader-view";
 
-interface SourceDoc { kind: "md" | "pdf"; file: TFile; path: string; blocks: Block[] | null; viewRef?: any; pdfDigest?: string; }
+interface SourceDoc { kind: "md" | "pdf"; file: TFile; path: string; blocks: Block[] | null; pdfDigest?: string; }
 
 const PRESETS = [
   { label: "总结全文", q: "请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", broad: true },
@@ -40,7 +42,11 @@ const FOLLOWUPS: [string, string][] = [
 export class AIReaderView extends ItemView {
   private statusEl!: HTMLElement;
   private sourceEl!: HTMLElement;
-  private sourceFolderEl!: HTMLElement;
+  private titleText!: HTMLElement;
+  private session?: Conversation;
+  private selection = 0;
+  private opening?: Promise<void>;
+  private newButton!: HTMLButtonElement;
   private sourceNameEl!: HTMLElement;
   private sourceMetaEl!: HTMLElement;
   private msgsEl!: HTMLElement;
@@ -61,6 +67,8 @@ export class AIReaderView extends ItemView {
   private renderOwners = new Map<HTMLElement, Component>();
   private restoring: Promise<void> | null = null;
   private closed = false;
+  private historyFailed = false;
+  private interruptTurn?: () => void;
   private controller?: AbortController;
   private composerLayout?: ReturnType<typeof watchComposerLayout>;
 
@@ -82,6 +90,15 @@ export class AIReaderView extends ItemView {
     this.registerEvent(this.app.workspace.on("css-change", this.composerLayout.refresh));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.refresh()));
     this.registerEvent(this.app.workspace.on("file-open", () => this.refresh()));
+    this.registerEvent(this.app.vault.on("rename", () => {
+      if (this.source && this.session) {
+        this.source.path = this.source.file.path;
+        this.updateSourceHeader(this.source);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("delete", file => {
+      if (this.session && this.source?.file === file) void this.showSession(this.session, true);
+    }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
       if (this.source?.kind !== "md" || file.path !== this.source.path) return;
       this.source.blocks = null;
@@ -90,6 +107,8 @@ export class AIReaderView extends ItemView {
     await this.refresh();
   }
   async onClose() {
+    this.interruptTurn?.();
+    this.interruptTurn = undefined;
     this.releaseRenders();
     this.composerLayout?.disconnect();
     this.rememberDraft();
@@ -98,13 +117,17 @@ export class AIReaderView extends ItemView {
     this.controller?.abort();
     this.sourceEpoch++;
     this.source = null;
+    this.session = undefined;
+    this.opening = undefined;
+    this.restoring = null;
+    ++this.selection;
     this.closeModelMenu();
   }
 
   private rememberDraft() {
-    if (!this.source) return;
-    if (this.inputEl.value || this.quote) this.plugin.drafts.set(this.source.path, {text: this.inputEl.value, quote: this.quote});
-    else this.plugin.drafts.delete(this.source.path);
+    if (!this.session) return;
+    if (this.inputEl.value || this.quote) this.plugin.drafts.set(this.session.id, {text: this.inputEl.value, quote: this.quote});
+    else this.plugin.drafts.delete(this.session.id);
   }
 
   // --------------------------------------------------------------- skeleton
@@ -113,21 +136,33 @@ export class AIReaderView extends ItemView {
     root.empty();
     root.addClass("air-root");
     const header = root.createDiv("air-header");
-    this.sourceEl = header.createDiv("air-source");
-    this.sourceIcon = this.sourceEl.createSpan("air-source-icon");
-    const heading = this.sourceEl.createDiv("air-source-heading");
-    this.sourceFolderEl = heading.createSpan("air-source-folder");
-    this.sourceNameEl = heading.createDiv("air-source-name");
-    this.sourceMetaEl = heading.createDiv("air-source-meta");
+    const history = header.createEl("button", {cls: "air-history"});
+    history.setAttr("aria-label", "对话历史");
+    history.setAttr("aria-haspopup", "dialog");
+    history.title = "对话历史";
+    this.titleText = history.createSpan({text: "对话历史"});
+    setIcon(history.createSpan(), "chevron-down");
+    history.onclick = async () => {
+      await this.plugin.conversations.ready();
+      const path = this.app.workspace.getActiveFile()?.path ?? this.source?.path;
+      new ConversationPicker(this.app, this.plugin.conversations.recent(), path, this.session?.id,
+        item => { void this.showSession(item); }).open();
+    };
+    this.newButton = header.createEl("button", {cls: "air-icon"});
+    this.iconButton(this.newButton, "plus", "新对话");
+    this.newButton.onclick = () => {
+      const file = this.source?.file ?? this.resolveActiveLeaf()?.file;
+      if (file) void this.askDocument(file, true);
+    };
 
     const more = header.createEl("button", {cls: "air-icon"});
     this.iconButton(more, "ellipsis", "对话选项");
     more.onclick = () => {
       const menu = new Menu();
       const source = this.source;
-      const hasChat = !!(source && this.plugin.chatStore.get(source.path)?.length);
+      const hasChat = !!(source && this.plugin.chatStore.get(this.session!.id)?.length);
       menu.addItem(i => i.setTitle("将对话存为笔记").setIcon("file-plus").setDisabled(!hasChat).onClick(() => this.saveNote(source)));
-      menu.addItem(i => i.setTitle("清空此文档的对话…").setIcon("trash-2").setDisabled(!hasChat || this.streaming).onClick(() => {
+      menu.addItem(i => i.setTitle("清空当前对话…").setIcon("trash-2").setDisabled(!hasChat || this.streaming).onClick(() => {
         if (source && source === this.source) this.confirmClear(source);
       }));
       menu.addSeparator();
@@ -137,7 +172,7 @@ export class AIReaderView extends ItemView {
 
     this.msgsEl = root.createDiv("air-chat-msgs");
     this.msgsEl.setAttr("role", "region");
-    this.msgsEl.setAttr("aria-label", "当前文档的对话");
+    this.msgsEl.setAttr("aria-label", "当前对话");
     this.msgsEl.tabIndex = 0;
     this.jumpEl = root.createEl("button", {cls: "air-jump", text: "回到最新"});
     this.jumpEl.hidden = true;
@@ -153,6 +188,12 @@ export class AIReaderView extends ItemView {
     this.statusEl = dock.createDiv("air-status");
     this.statusEl.setAttr("role", "status");
     const composer = dock.createDiv("air-composer");
+    this.sourceEl = composer.createDiv("air-source");
+    this.sourceIcon = this.sourceEl.createSpan("air-source-icon");
+    const heading = this.sourceEl.createDiv("air-source-heading");
+    this.sourceNameEl = heading.createDiv("air-source-name");
+    this.sourceMetaEl = heading.createDiv("air-source-meta");
+
     this.quoteEl = composer.createDiv("air-quote");
     this.quoteText = this.quoteEl.createSpan();
     const remove = this.quoteEl.createEl("button", {cls: "air-icon"});
@@ -273,11 +314,12 @@ export class AIReaderView extends ItemView {
   private updateSendButton() {
     this.iconButton(this.sendEl, this.streaming ? "square" : "arrow-up", this.streaming ? "停止生成" : "发送问题");
     this.sendEl.toggleClass("air-send-stop", this.streaming);
-    this.sendEl.disabled = this.streaming ? this.cancel : !this.source || !!this.restoring || !this.inputEl.value.trim();
-    this.presetsEl.disabled = !this.source || this.streaming || !!this.restoring;
+    this.sendEl.disabled = this.streaming ? this.cancel : !this.source || this.historyFailed || !!this.restoring || !this.inputEl.value.trim();
+    this.presetsEl.disabled = this.historyFailed || !this.source || this.streaming || !!this.restoring;
     this.modelPillEl.disabled = this.deepEl.disabled = this.streaming;
+    this.newButton.disabled = this.streaming || (!this.source && !this.resolveActiveLeaf());
     this.contentEl.toggleClass("air-working", this.streaming);
-    this.inputEl.disabled = !this.source;
+    this.inputEl.disabled = !this.source || this.historyFailed;
   }
   private updateModelPill() {
     const name = this.plugin.settings.model || "选择模型";
@@ -288,12 +330,10 @@ export class AIReaderView extends ItemView {
   }
   private updateSourceHeader(source: SourceDoc | null, state?: string) {
     setIcon(this.sourceIcon, source?.kind === "pdf" ? "file-text" : "book-open");
-    const folder = source?.file.parent?.path;
-    this.sourceFolderEl.setText(folder === "/" ? "" : folder || "");
     this.sourceEl.title = source?.path || "";
     if (!source) {
-      this.sourceNameEl.setText("未打开文档");
-      this.sourceMetaEl.setText("阅读来源");
+      this.sourceNameEl.setText(this.session?.path || "未打开文档");
+      this.sourceMetaEl.setText(this.session ? "原文未找到" : "");
       return;
     }
     this.sourceNameEl.setText(source.file.basename || source.file.name);
@@ -303,13 +343,13 @@ export class AIReaderView extends ItemView {
   }
 
   // ----------------------------------------------------------- active source
-  private resolveActiveLeaf(): { kind: "md" | "pdf"; file: TFile; viewRef?: any } | null {
+  private resolveActiveLeaf(): { kind: "md" | "pdf"; file: TFile } | null {
     // Prefer the most recent markdown/pdf leaf in the main area.
     const mdView = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (mdView && mdView.file) return { kind: "md", file: mdView.file };
     const active = this.app.workspace.getMostRecentLeaf();
     const v: any = active && active.view;
-    if (v && isPdfView(v) && v.file) return { kind: "pdf", file: v.file, viewRef: v };
+    if (v && isPdfView(v) && v.file) return { kind: "pdf", file: v.file };
     if (v instanceof MarkdownView && v.file) return {kind: "md", file: v.file};
     // When focus is in the sidebar, keep the previous source if it is still open.
     let found: any = null;
@@ -317,32 +357,78 @@ export class AIReaderView extends ItemView {
       const lv: any = leaf.view;
       if (found && lv.file?.path !== this.source?.path) return;
       if (lv instanceof MarkdownView && lv.file) found = { kind: "md", file: lv.file };
-      else if (lv && isPdfView(lv) && lv.file) found = { kind: "pdf", file: lv.file, viewRef: lv };
+      else if (lv && isPdfView(lv) && lv.file) found = { kind: "pdf", file: lv.file };
     });
     return found;
   }
 
   async refresh(preferredFile?: TFile) {
     if (this.closed) return;
-    let res = this.resolveActiveLeaf();
-    if (preferredFile && res?.file !== preferredFile) {
-      const leaf = this.app.workspace.getLeavesOfType(preferredFile.extension === "pdf" ? "pdf" : "markdown")
-        .find(l => (l.view as MarkdownView).file === preferredFile);
-      if (leaf) res = {kind: preferredFile.extension === "pdf" ? "pdf" : "md", file: preferredFile, viewRef: leaf.view};
-    }
-    if (res && this.source?.file === res.file && this.source.path === res.file.path) {
-      if (res.viewRef) this.source.viewRef = res.viewRef;
-      if (this.restoring) await this.restoring;
+    // Browsing another note must never replace the selected conversation or abort its turn.
+    if (this.opening) return this.opening;
+    if (this.session) {
+      await this.restoring;
       return;
     }
+    const epoch = this.selection;
+    const opening = this.opening = (async () => {
+      const store = this.plugin.conversations;
+      await store.ready();
+      if (epoch !== this.selection || this.closed) return;
+      const item = store.items.get(store.lastId) ?? store.recent()[0];
+      const file = preferredFile && ["md","pdf"].includes(preferredFile.extension) ? preferredFile : this.resolveActiveLeaf()?.file;
+      if (item) await this.showSession(item);
+      else if (file) await this.askDocument(file);
+      else { this.emptyChat(); this.updateSourceHeader(null); this.updateSendButton(); }
+    })();
+    try { await opening; }
+    finally { if (this.opening === opening) this.opening = undefined; }
+  }
+
+  private pdfLeaf(file: TFile) {
+    return this.app.workspace.getLeavesOfType("pdf").find(l => (l.view as any).file === file);
+  }
+
+  async askDocument(file: TFile, fresh = false) {
+    if (!["md", "pdf"].includes(file.extension)) return;
+    const serial = ++this.selection;
+    if (file.path === this.source?.path && !this.historyFailed && (!fresh ||
+        (!this.streaming && !this.inputEl.value && !this.quote && this.plugin.chatStore.get(this.session!.id)?.length === 0))) {
+      await this.restoring;
+      this.inputEl.focus();
+      return;
+    }
+    const store = this.plugin.conversations;
+    await store.ready();
+    if (this.closed || serial !== this.selection) return;
+    const existing = fresh ? undefined : store.recent(file.path)[0];
+    const item = existing ?? store.draft(file.path);
+    if (!existing) await store.save(item, []);
+    if (this.closed || serial !== this.selection) return;
+    await this.showSession(item);
+  }
+
+  private async showSession(item: Conversation, reload = false) {
+    if (this.closed) return;
+    ++this.selection;
+    if (!reload && !this.historyFailed && item.id === this.session?.id) { await this.restoring; return; }
+    this.interruptTurn?.();
+    this.interruptTurn = undefined;
     this.rememberDraft();
     this.sourceEpoch++;
     this.cancel = true;
     this.controller?.abort();
     this.streaming = false;
-    this.source = res ? {kind: res.kind, file: res.file, path: res.file.path, blocks: null, viewRef: res.viewRef} : null;
+    const epoch = this.sourceEpoch;
+    this.historyFailed = false;
+    this.session = item;
+    this.plugin.conversations.select(item.id);
+    this.titleText.setText(item.title);
+    const file = this.app.vault.getFileByPath ? this.app.vault.getFileByPath(item.path) : this.app.vault.getAbstractFileByPath(item.path) as TFile;
+    this.source = file && ["md","pdf"].includes(file.extension) ? {file, path: file.path,
+      kind: file.extension === "pdf" ? "pdf" : "md", blocks: null} : null;
     const source = this.source;
-    const draft = source && this.plugin.drafts.get(source.path);
+    const draft = this.plugin.drafts.get(item.id);
     this.inputEl.value = draft?.text ?? "";
     this.setQuote(draft?.quote ?? "");
     this.followLatest = true;
@@ -352,32 +438,35 @@ export class AIReaderView extends ItemView {
     this.msgsEl.empty();
     this.setStatus("");
     this.updateSourceHeader(source, "加载对话中…");
-    this.restoring = source ? this.restoreChat() : null;
+    this.restoring = this.restoreChat(item);
     this.syncInput();
-    if (!source) { this.emptyChat(); return; }
     try { await this.restoring; }
-    finally {
-      if (this.source === source) {
+    catch (e) {
+      if (this.sourceEpoch === epoch) {
+        this.historyFailed = true;
+        this.setStatus("读取对话失败：" + e.message, "error");
+      }
+    } finally {
+      if (this.sourceEpoch === epoch && !this.closed) {
         this.restoring = null;
-        this.setStatus("");
+        if (!this.historyFailed) this.setStatus("");
         this.updateSourceHeader(source);
         this.updateSendButton();
       }
     }
   }
 
-  private async restoreChat() {
+  private async restoreChat(item: Conversation) {
     const source = this.source;
-    if (!source) return;
-    const path = source.path;
-    let hist = this.plugin.chatStore.get(path);
+    const id = item.id;
+    let hist = this.plugin.chatStore.get(id);
     if (!hist) {
-      const saved = await this.plugin.persist.loadChat(path);
-      hist = this.plugin.chatStore.get(path) ?? saved ?? [];
-      this.plugin.chatStore.set(path, hist);
+      const saved = await this.plugin.conversations.messages(item);
+      hist = this.plugin.chatStore.get(id) ?? saved;
+      this.plugin.chatStore.set(id, hist);
     }
-    if (this.source !== source) return;
-    if (hist.some((message) => message.role === "assistant" && /\[\[?(?:B\d|hl:|note:|fig:)/.test(String(message.content)))) {
+    if (this.session !== item || this.closed) return;
+    if (source && hist.some((message) => message.role === "assistant" && /\[\[?(?:B\d|hl:|note:|fig:)/.test(String(message.content)))) {
       try { await this.ensureBlocks(source); } catch { /* The viewer may still be loading. */ }
     }
     if (this.source === source) await this.renderHistory(hist);
@@ -391,7 +480,10 @@ export class AIReaderView extends ItemView {
       blocks = await this.plugin.markdownBlocks.get(source.file);
     } else {
       if (this.source === source) this.setStatus("正在读取文档…", "busy");
-      const pdf = await extractPdfBlocks(source.viewRef);
+      const viewer = this.pdfLeaf(source.file)?.view;
+      const isCurrent = () => this.source === source && !this.closed;
+      const pdf = viewer ? await extractPdfBlocks(viewer, isCurrent) :
+        await extractStoredPdf(await this.app.vault.readBinary(source.file), isCurrent);
       blocks = pdf.blocks;
       source.pdfDigest = pdf.digest;
     }
@@ -513,7 +605,7 @@ export class AIReaderView extends ItemView {
       catch { copy.setText("复制失败"); }
       setTimeout(() => copy.setText("复制"), 1200);
     };
-    if (question) {
+    if (question && source) {
       const retry = mk("重新生成");
       retry.addClass("air-regen");
       retry.onclick = () => {
@@ -534,7 +626,7 @@ export class AIReaderView extends ItemView {
         finally { (applyAll as any)._busy = false; }
       };
     }
-    if (question !== null) {
+    if (question !== null && source) {
       const follow = row.createEl("button", {cls: "air-action air-followups", text: "追问"});
       follow.setAttr("aria-haspopup", "menu");
       setIcon(follow.createSpan(), "chevron-down");
@@ -562,11 +654,11 @@ export class AIReaderView extends ItemView {
 
   async send(text: string, opts: { broad?: boolean; replace?: HTMLElement; autoApply?: boolean; annos?: boolean; withFigures?: boolean } = {}) {
     if (!this.source) { new Notice("打开一篇笔记或 PDF 再提问。"); return; }
-    if (this.streaming || this.restoring || !this.requireKey()) return;
+    if (this.streaming || this.restoring || this.historyFailed || !this.requireKey()) return;
     const source = this.source;
     const epoch = this.sourceEpoch;
-    const path = source.path;
-    let hist = this.plugin.chatStore.get(path); if (!hist) { hist = []; this.plugin.chatStore.set(path, hist); }
+    const id = this.session!.id;
+    let hist = this.plugin.chatStore.get(id); if (!hist) { hist = []; this.plugin.chatStore.set(id, hist); }
 
     if (opts.replace && (hist.at(-1)?.role !== "assistant" || hist.at(-2)?.content !== text)) return;
     const contextHistory = opts.replace ? hist.slice(0, -2) : hist.slice();
@@ -591,7 +683,10 @@ export class AIReaderView extends ItemView {
         hist.push({role: "user", content: text}, {role: "assistant", content: answer});
       }
       committed = true;
-      void this.plugin.persist.saveChat(path, hist);
+      void this.saveHistory(hist);
+    };
+    this.interruptTurn = () => {
+      if (!committed && !opts.replace) commit((partial.trim() ? partial + "\n\n" : "") + "（已停止生成）");
     };
     try {
       const blocks = await this.ensureBlocks(source);
@@ -608,7 +703,7 @@ export class AIReaderView extends ItemView {
       ensureCurrent();
       meta.ctxChars = ctx.length;
       this.setStatus("生成中…", "busy");
-      const sumNote = await this.compactHistory(path, contextHistory);
+      const sumNote = await this.compactHistory(id, contextHistory);
       ensureCurrent();
       const deep = this.plugin.deepRead;
       const webNote = this.serperOn()
@@ -618,7 +713,7 @@ export class AIReaderView extends ItemView {
         (source.kind === "md" ? "highlight 高亮某个句子 id（给 category 和一句话 reason）。" : "") + webNote +
         (deep ? "【深读模式】回答前请主动用 list_sections + read_section 读取所有相关章节，并对相关图/表 view_figure。" : "当注入正文不足以准确回答、或涉及具体数据/图表时，请主动调用 read_section / view_figure 查阅后再答；普通问题可直接作答。");
       const sys = this.plugin.llm.systemPrompt(ctx, this.lang()) + toolNote + (sumNote ? "\n\n【早期对话要点】\n" + sumNote : "");
-      const messages: ChatMessage[] = [{ role: "system", content: sys }, ...contextHistory.slice(sumNote ? this.plugin.histSummary.get(path)?.count ?? 0 : -20)];
+      const messages: ChatMessage[] = [{ role: "system", content: sys }, ...contextHistory.slice(sumNote ? this.plugin.histSummary.get(id)?.count ?? 0 : -20)];
       messages.push({ role: "user", content: text });
 
       const fmt = this.plugin.llm.fmt();
@@ -704,6 +799,7 @@ export class AIReaderView extends ItemView {
       }
     } finally {
       if (current()) {
+        this.interruptTurn = undefined;
         this.controller = undefined;
         this.streaming = false;
         this.updateSendButton();
@@ -931,7 +1027,11 @@ export class AIReaderView extends ItemView {
     if (!this.source) return;
     const source = this.source;
     if (source.kind === "pdf") {
-      const leaf = this.app.workspace.getLeavesOfType("pdf").find(l => l.view === source.viewRef);
+      const leaf = this.pdfLeaf(source.file);
+      if (!leaf && block.page) {
+        await this.app.workspace.openLinkText(source.path + "#page=" + block.page, "", true);
+        return;
+      }
       if (leaf && block.page) {
         await this.app.workspace.revealLeaf(leaf);
         pdfGoToPage(leaf.view, block.page);
@@ -1038,7 +1138,7 @@ export class AIReaderView extends ItemView {
     return out.length ? "【图表视觉摘要】\n" + out.join("\n") + "\n\n" : "";
   }
   private async explainFigure(block: Block) {
-    if (this.streaming || this.restoring || !this.requireKey()) return;
+    if (this.streaming || this.restoring || this.historyFailed || !this.requireKey()) return;
     const source = this.source;
     if (!source) return;
     this.streaming = true; this.cancel = false; this.updateSendButton();
@@ -1057,10 +1157,10 @@ export class AIReaderView extends ItemView {
       bubble.empty(); await this.renderInto(bubble, ans, source);
       if (this.source !== source) return;
       this.addActions(msg, ans, null, source);
-      const hist = this.plugin.chatStore.get(source.path) || [];
+      const hist = this.plugin.chatStore.get(this.session!.id) || [];
       hist.push({ role: "user", content: "看图解释 " + locLabel(block) }); hist.push({ role: "assistant", content: ans });
-      this.plugin.chatStore.set(source.path, hist);
-      this.plugin.persist.saveChat(source.path, hist).catch(() => {});
+      this.plugin.chatStore.set(this.session!.id, hist);
+      void this.saveHistory(hist);
     } catch (e: any) { if (this.source === source) bubble.setText(this.cancel ? "已停止。" : "看图失败：" + (e.message || e)); }
     finally { if (this.source === source) { this.streaming = false; this.setStatus(""); this.updateSendButton(); } }
   }
@@ -1104,25 +1204,33 @@ export class AIReaderView extends ItemView {
   private confirmClear(source: SourceDoc) {
     const modal = new Modal(this.app);
     modal.modalEl.classList.add("air-reader-confirm");
-    modal.titleEl.setText("清空此文档的对话？");
+    modal.titleEl.setText("清空当前对话？");
     modal.contentEl.createEl("p", {text: source.file.name});
     const actions = modal.contentEl.createDiv("modal-button-container");
     actions.createEl("button", {text: "取消"}).onclick = () => modal.close();
     actions.createEl("button", {cls: "mod-warning", text: "清空对话"}).onclick = () => {
       modal.close();
       if (this.streaming || this.source !== source) return;
-      this.plugin.chatStore.set(source.path, []);
-      this.plugin.histSummary.delete(source.path);
-      void this.plugin.persist.saveChat(source.path, []);
+      this.plugin.chatStore.set(this.session!.id, []);
+      this.plugin.histSummary.delete(this.session!.id);
+      void this.saveHistory([]);
       this.emptyChat();
       this.setStatus("已清空对话。");
       this.inputEl.focus();
     };
     modal.open();
   }
+  private async saveHistory(hist: ChatMessage[]) {
+    const item = this.session!;
+    try {
+      await this.plugin.conversations.save(item, hist);
+      if (item === this.session && !this.closed) this.titleText.setText(item.title);
+    } catch (e) { new Notice("对话保存失败：" + e.message); }
+  }
+
   private async saveNote(source = this.source) {
     if (!source) return;
-    const hist = this.plugin.chatStore.get(source.path) || [];
+    const hist = this.plugin.chatStore.get(this.session!.id) || [];
     if (!hist.length) { this.setStatus("没有可保存的对话。", "muted"); return; }
     try {
       const f = await saveConversationToNote(this.app, source.file, hist, this.plugin.settings.model);
@@ -1131,10 +1239,10 @@ export class AIReaderView extends ItemView {
   }
 
   // Compact long histories into a rolling summary (ported _compactHistory).
-  private async compactHistory(path: string, hist: ChatMessage[]) {
+  private async compactHistory(id: string, hist: ChatMessage[]) {
     const KEEP = 12, TRIGGER = 20;
-    const conversation = this.plugin.chatStore.get(path);
-    const previous = this.plugin.histSummary.get(path);
+    const conversation = this.plugin.chatStore.get(id);
+    const previous = this.plugin.histSummary.get(id);
     const end = hist.length - KEEP;
     if (hist.length < TRIGGER || (previous && end - previous.count < TRIGGER - KEEP)) return previous?.text;
     const older = hist.slice(previous?.count ?? 0, end);
@@ -1144,8 +1252,8 @@ export class AIReaderView extends ItemView {
         {role: "system", content: "把以下对话压缩成要点笔记。保留结论、问题和偏好。"},
         {role: "user", content: [previous?.text, convo].filter(Boolean).join("\n\n")},
       ]);
-      if (summary?.trim() && this.plugin.chatStore.get(path) === conversation && (this.plugin.histSummary.get(path)?.count ?? 0) <= end) {
-        this.plugin.histSummary.set(path, {count: end, text: summary.trim()});
+      if (summary?.trim() && this.plugin.chatStore.get(id) === conversation && (this.plugin.histSummary.get(id)?.count ?? 0) <= end) {
+        this.plugin.histSummary.set(id, {count: end, text: summary.trim()});
         return summary.trim();
       }
     } catch { /* Recent messages are still available to the model. */ }
@@ -1153,8 +1261,8 @@ export class AIReaderView extends ItemView {
   }
 
   // called by the selection popup / commands to quote into the composer
-  quoteIntoComposer(text: string) {
-    this.setQuote(text.trim());
+  quoteIntoComposer(text: string, path?: string) {
+    this.setQuote((path && path !== this.source?.path ? "《" + path + "》\n" : "") + text.trim());
     this.inputEl.focus();
   }
   activeBlocks(): Block[] { return (this.source && this.source.blocks) || []; }

@@ -43,6 +43,7 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   await require("./workspace")(m, ok, eq);
   await require("./homepage")(m);
   await require("./editing-toolbar")(m);
+  await require("./conversations").run(m);
   await require("./chat")(m);
   await require("./editor-media")(m);
   await require("./callouts-and-images")(m);

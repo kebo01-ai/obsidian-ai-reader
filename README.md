@@ -71,7 +71,7 @@ Use **Test connection** to check the setup.
 
 ## Usage
 
-1. Open a note (or PDF). Click the ribbon **bot** icon or run "打开 AI Reader 面板".
+1. The ribbon **bot** icon or **打开 AI Reader 面板** resumes your last conversation. To ask about a specific Markdown note or PDF, use its file menu or run **问这篇文档**.
 2. Choose a starter question or type your own. Enter sends and Shift+Enter inserts a line break. Click a citation to select its passage.
 3. Click **应用划线 / 应用批注** to write a highlight into the note or PDF.
 4. Select text → popup / right-click for **问 AI / 解释 / 翻译**.
@@ -79,6 +79,8 @@ Use **Test connection** to check the setup.
 6. Open **对话选项 → 将对话存为笔记** to save the conversation to a sibling note.
 7. In a Markdown editor, run **插入目录（当前章节）** or **插入目录（仅下一层标题）** to insert links to the headings below the cursor.
 8. Select text and choose **选色高亮** from the editor menu, or run a color command directly. To erase a manual highlight, place the cursor inside it and run **移除手动高亮**. Both tools work offline.
+
+The title above the chat opens searchable recent conversations. Filter by the current document, or use **+** for another conversation about the same source. Browsing other notes keeps the conversation and streaming reply in place. Choose **引用到当前对话** on selected Markdown text to bring a passage into the composer. Conversation files are stored under `<config>/plugins/ai-reader/conversations/`. Existing histories in the old cache are imported on first use.
 
 Run **插入或转换提示块** or use the editor context menu to wrap selected lines in a native Obsidian callout. On a callout header the command changes its type while preserving the title and fold state. **管理提示块样式** assigns a color and icon to a built-in or custom type.
 

@@ -1,4 +1,5 @@
 /* Read text and its positions from the open Obsidian PDF.js viewer. */
+import { loadPdfJs } from "obsidian";
 import { createHash } from "crypto";
 import { Block, PdfQuad } from "./types";
 import { splitSentences } from "./source";
@@ -95,18 +96,32 @@ export function pdfDigest(bytes: ArrayBuffer | Uint8Array): string {
   return createHash("sha256").update(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).digest("hex");
 }
 
-export async function extractPdfBlocks(view: any): Promise<{ blocks: Block[]; digest: string }> {
+export async function extractPdfBlocks(view: any, isCurrent = () => true): Promise<{ blocks: Block[]; digest: string }> {
   const file = view?.file;
   let doc = pdfViewerOf(view)?.pdfDocument;
   // "file-open" can fire while the internal PDF view is still being attached.
-  for (let i = 0; !doc && view && i < 40 && view.file === file; i++) {
+  for (let i = 0; !doc && view && i < 40 && isCurrent() && view.file === file; i++) {
     await new Promise((resolve) => setTimeout(resolve, 75));
     doc = pdfViewerOf(view)?.pdfDocument;
   }
-  if (view?.file !== file) throw new Error("PDF 已切换，请重试。");
+  if (!isCurrent() || view?.file !== file) throw new Error("PDF 已切换，请重试。");
   if (!doc?.getPage) throw new Error("请等 PDF 在 Obsidian 内置阅读器中加载完成后重试。");
+  return readPdfDocument(doc, pdfDigest(await doc.getData()), isCurrent);
+}
+
+/** A resumed chat may have no open viewer for its source PDF. */
+export async function extractStoredPdf(bytes: ArrayBuffer, isCurrent: () => boolean) {
+  const digest = pdfDigest(bytes);
+  const pdfjs = await loadPdfJs();
+  const task = pdfjs.getDocument({data: new Uint8Array(bytes), isEvalSupported: false});
+  try { return await readPdfDocument(await task.promise, digest, isCurrent); }
+  finally { await task.destroy(); }
+}
+
+async function readPdfDocument(doc: any, digest: string, isCurrent: () => boolean) {
   const blocks: Block[] = [];
   for (let p = 1; p <= doc.numPages; p++) {
+    if (!isCurrent()) throw new Error("已切换对话");
     try {
       const page = await doc.getPage(p);
       const tc = await page.getTextContent();
@@ -116,7 +131,7 @@ export async function extractPdfBlocks(view: any): Promise<{ blocks: Block[]; di
     }
   }
   if (!blocks.length) throw new Error("该 PDF 没有可提取的文本（可能是扫描件）。");
-  return { blocks, digest: pdfDigest(await doc.getData()) };
+  return { blocks, digest };
 }
 
 export function pdfGoToPage(view: any, page: number) {
