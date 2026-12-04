@@ -1,0 +1,42 @@
+body[data-air-palette="graphite"] { --air-pigment: #515665; --air-night-pigment: #c0c4d0; }
+body[data-air-palette="indigo"] { --air-pigment: #344e9a; --air-night-pigment: #a9bcff; }
+body[data-air-palette="amber"] { --air-pigment: #91521e; --air-night-pigment: #ebbd82; }
+
+body[data-air-palette]:not([data-air-palette="jade"]) {
+  --air-tone: var(--air-pigment);
+  --air-paper: #fbfaf7;
+  --air-letter: #23242a;
+  --air-chart-alt: #946688;
+}
+body.theme-dark[data-air-palette]:not([data-air-palette="jade"]) {
+  --air-tone: var(--air-night-pigment);
+  --air-paper: #1c1d22;
+  --air-letter: #f1efeb;
+  --air-chart-alt: #d4a0be;
+}
+body[data-air-palette]:not([data-air-palette="jade"]) .air-studio-header {
+  --atlas-ink: color-mix(in srgb, var(--air-tone) 22%, var(--air-letter));
+  --atlas-muted: color-mix(in srgb, var(--atlas-ink) 75%, var(--air-paper));
+  --atlas-accent: var(--air-tone);
+  --atlas-guide: color-mix(in srgb, var(--air-tone) 42%, var(--air-paper));
+  --atlas-leaf: var(--air-paper);
+  --atlas-page: color-mix(in srgb, var(--air-tone) 14%, var(--air-paper));
+  --atlas-cover: color-mix(in srgb, var(--air-tone) 62%, var(--air-paper));
+  background-color: var(--air-paper);
+  background-image: radial-gradient(circle, color-mix(in srgb,var(--air-tone) 15%,transparent) .65px,transparent .85px),
+    linear-gradient(112deg,var(--air-paper),color-mix(in srgb,var(--air-tone) 12%,var(--air-paper)));
+}
+body[data-air-palette]:not([data-air-palette="jade"]) .air-studio-actions button.air-studio-ask {
+  color: var(--air-paper); background: var(--air-tone);
+}
+body[data-air-palette]:not([data-air-palette="jade"]) .air-studio-actions button.air-studio-ask:hover {
+  background: color-mix(in srgb, var(--air-tone) 80%,var(--air-letter));
+}
+body[data-air-palette]:not([data-air-palette="jade"]) .air-pulse {
+  --pulse-ink: var(--air-tone);
+  --pulse-1: color-mix(in srgb, var(--air-tone) 23%,var(--air-paper));
+  --pulse-2: color-mix(in srgb, var(--air-tone) 47%,var(--air-paper));
+  --pulse-3: color-mix(in srgb, var(--air-tone) 72%,var(--air-paper));
+  --pulse-4: var(--air-tone);
+}
+body[data-air-palette]:not([data-air-palette="jade"]) .air-weeks { --week-chats: var(--air-chart-alt); }

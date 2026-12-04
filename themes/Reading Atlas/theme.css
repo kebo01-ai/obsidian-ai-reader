@@ -43,6 +43,33 @@ body.theme-dark {
   --awb-card-shadow: 0 2px 9px rgb(0 0 0 / 17%);
   --awb-overlay-shadow: inset 0 1px var(--awb-edge), 0 2px 6px rgb(2 9 16 / 30%), 0 14px 48px rgb(2 9 16 / 44%);
 }
+/* The companion plugin also shares its selected ink with note widgets. */
+body:is(.theme-light,.theme-dark):not([data-air-palette="jade"]) {
+  --awb-ink: var(--air-tone, #515665);
+  --awb-paper: var(--air-paper, #fbfaf7);
+  --background-primary: var(--awb-paper);
+  --background-primary-alt: color-mix(in srgb,var(--awb-ink) 5%,var(--awb-paper));
+  --background-secondary: color-mix(in srgb,var(--awb-ink) 9%,var(--awb-paper));
+  --background-secondary-alt: color-mix(in srgb,var(--awb-ink) 14%,var(--awb-paper));
+  --background-modifier-border: color-mix(in srgb,var(--awb-ink) 23%,var(--awb-paper));
+  --background-modifier-border-hover: color-mix(in srgb,var(--awb-ink) 42%,var(--awb-paper));
+  --background-modifier-hover: color-mix(in srgb,var(--awb-ink) 10%,transparent);
+  --text-normal: var(--air-letter, #23242a);
+  --text-muted: color-mix(in srgb,var(--text-normal) 74%,var(--awb-paper));
+  --text-faint: color-mix(in srgb,var(--text-normal) 65%,var(--awb-paper));
+  --awb-sky: linear-gradient(148deg,color-mix(in srgb,var(--awb-ink) 32%,var(--awb-paper)),var(--background-primary-alt) 57%,var(--background-secondary-alt));
+  --awb-light: radial-gradient(ellipse at 2% 91%,color-mix(in srgb,var(--awb-ink) 22%,transparent),transparent 44%);
+  --awb-sidebar: color-mix(in srgb,var(--awb-paper) 54%,transparent);
+  --awb-ribbon: color-mix(in srgb,var(--awb-paper) 40%,transparent);
+  --awb-tab: color-mix(in srgb,var(--awb-paper) 84%,transparent);
+  --awb-overlay: color-mix(in srgb,var(--awb-paper) 94%,transparent);
+  --awb-page-light: radial-gradient(ellipse at 98% 0%,color-mix(in srgb,var(--awb-ink) 8%,transparent),transparent 68%);
+}
+body.theme-dark:not([data-air-palette="jade"]) {
+  --awb-ink: var(--air-tone, #c0c4d0);
+  --awb-paper: var(--air-paper, #1c1d22);
+  --text-normal: var(--air-letter, #f1efeb);
+}
 body {
   --awb-selection: color-mix(in srgb, var(--interactive-accent) 11%, var(--background-secondary));
   --divider-color: var(--background-modifier-border);
@@ -205,7 +232,7 @@ body:not(.is-mobile) .prompt {
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  body:not(.is-mobile) {
+  body:is(.theme-light,.theme-dark):not(.is-mobile) {
     --awb-contours: none;
     --awb-sky: none;
     --awb-light: none;

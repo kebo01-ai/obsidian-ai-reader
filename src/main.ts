@@ -144,6 +144,8 @@ import { EditorPreferences, importEditorPreferences } from "./ai-reader/editor-p
 import AIReaderPlugin from "./ai-reader/plugin";
 import { loadEditingToolbar } from "./ai-reader/editing-toolbar";
 import { homeLivePreview } from "./ai-reader/home-live-preview";
+import { registerWorkbenchPalette } from "./ai-reader/palette";
+import "./ai-reader/palette.css";
 import { registerWorkbenchTools } from "./ai-reader/workbench-tools";
 import { registerHomeDashboard } from "./ai-reader/home-dashboard";
 import "./ai-reader/home-dashboard.css";
@@ -446,6 +448,7 @@ loadViews () {
   }
   loadCommands() {
     registerHomepage(this);
+    registerWorkbenchPalette(this);
     registerWorkbenchTools(this);
     registerHomeDashboard(this);
     this.registerEditorExtension(homeLivePreview);

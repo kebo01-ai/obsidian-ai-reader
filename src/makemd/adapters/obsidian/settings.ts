@@ -1,3 +1,4 @@
+import { addPaletteSetting } from "../../../ai-reader/palette";
 import { MakeBasicsSettingsTab } from "basics/ui/SettingsPanel";
 import { App, PluginSettingTab, Setting } from "obsidian";
 import t from "shared/i18n";
@@ -404,6 +405,7 @@ export class MakeMDPluginSettingsTab extends PluginSettingTab {
       }
       
     containerEl.innerHTML = "";
+    addPaletteSetting(containerEl, this.app);
     const sectionKeys = t.settings.sections as unknown as Record<string, string>;
     const insertSetting = (containerEl: HTMLElement, setting: SettingObject) => {
       const localizationKeys = t.settings as unknown as Record<keyof MakeMDSettings, {
