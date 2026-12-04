@@ -1,6 +1,6 @@
 import { App, Plugin, Setting } from "obsidian";
 
-const palettes = { graphite: "石墨灰", indigo: "墨水蓝", amber: "琥珀棕", jade: "青玉绿（原配色）" };
+const palettes = { graphite: "石墨灰", accent: "跟随 Obsidian 强调色", indigo: "墨水蓝", amber: "琥珀棕", jade: "青玉绿（原配色）" };
 const key = "ai-reader:palette";
 
 function legacyKey(app: App) {

@@ -1,3 +1,4 @@
+body[data-air-palette="accent"] { --air-button-text: var(--text-on-accent); --air-pigment: var(--interactive-accent); --air-night-pigment: var(--interactive-accent); }
 body[data-air-palette="graphite"] { --air-pigment: #515665; --air-night-pigment: #c0c4d0; }
 body[data-air-palette="indigo"] { --air-pigment: #344e9a; --air-night-pigment: #a9bcff; }
 body[data-air-palette="amber"] { --air-pigment: #91521e; --air-night-pigment: #ebbd82; }
@@ -21,13 +22,14 @@ body[data-air-palette]:not([data-air-palette="jade"]) .air-studio-header {
   --atlas-guide: color-mix(in srgb, var(--air-tone) 42%, var(--air-paper));
   --atlas-leaf: var(--air-paper);
   --atlas-page: color-mix(in srgb, var(--air-tone) 14%, var(--air-paper));
+  --atlas-brass: color-mix(in srgb, var(--air-tone) 70%, #e1b879);
   --atlas-cover: color-mix(in srgb, var(--air-tone) 62%, var(--air-paper));
   background-color: var(--air-paper);
   background-image: radial-gradient(circle, color-mix(in srgb,var(--air-tone) 15%,transparent) .65px,transparent .85px),
     linear-gradient(112deg,var(--air-paper),color-mix(in srgb,var(--air-tone) 12%,var(--air-paper)));
 }
 body[data-air-palette]:not([data-air-palette="jade"]) .air-studio-actions button.air-studio-ask {
-  color: var(--air-paper); background: var(--air-tone);
+  color: var(--air-button-text, var(--air-paper)); background: var(--air-tone);
 }
 body[data-air-palette]:not([data-air-palette="jade"]) .air-studio-actions button.air-studio-ask:hover {
   background: color-mix(in srgb, var(--air-tone) 80%,var(--air-letter));

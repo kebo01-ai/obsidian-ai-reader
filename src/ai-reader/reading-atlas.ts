@@ -76,9 +76,35 @@ export function mountReadingAtlas(host: HTMLElement, app: App, home: TFile, owne
   owner.register(() => win.cancelAnimationFrame(frame));
 }
 
-/** Export a portable illustration with fixed inks and no application-specific links. */
+/** Freeze the displayed inks into standalone sRGB colors when the user exports. */
 function portableAtlas(atlas: SVGSVGElement) {
   const copy = atlas.cloneNode(true) as SVGSVGElement;
+  const win = atlas.ownerDocument.defaultView;
+  const canvas = atlas.ownerDocument.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", {willReadFrequently: true});
+  const colors = new Map<string, string>();
+  const solid = (css: string) => {
+    if (!ctx) return css;
+    if (!colors.has(css)) {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      colors.set(css, "rgb(" + [r, g, b].join(",") + ")");
+    }
+    return colors.get(css);
+  };
+  const nodes = atlas.querySelectorAll("*");
+  copy.querySelectorAll("*").forEach((node, i) => {
+    for (const key of ["fill", "stroke"] as const) {
+      if (node.getAttribute(key)?.startsWith("var(")) {
+        node.setAttribute(key, solid(win.getComputedStyle(nodes[i])[key]));
+      }
+    }
+    node.removeAttribute("class");
+  });
+  copy.removeAttribute("class");
   for (const link of Array.from(copy.querySelectorAll("a"))) {
     link.querySelector("title")?.remove();
     const type = link.querySelector<SVGTextElement>("[data-format]");
@@ -88,15 +114,8 @@ function portableAtlas(atlas: SVGSVGElement) {
     }
     link.replaceWith(...Array.from(link.childNodes));
   }
-  const paper = element(copy, "rect", {width: "486", height: "168", rx: "12", fill: "#f5f7ee"});
-  copy.prepend(paper);
-  for (const node of [copy, ...Array.from(copy.querySelectorAll("*"))]) {
-    for (const key of ["fill", "stroke"]) {
-      const fallback = node.getAttribute(key)?.match(/^var\(--[\w-]+,\s*(#[\da-f]+)\)$/i);
-      if (fallback) node.setAttribute(key, fallback[1]);
-    }
-    node.removeAttribute("class");
-  }
+  const background = win.getComputedStyle(atlas.closest(".air-studio-header")).backgroundColor;
+  copy.prepend(element(copy, "rect", {width: "486", height: "168", rx: "12", fill: solid(background)}));
   copy.setAttribute("width", "972");
   copy.setAttribute("height", "336");
   return new XMLSerializer().serializeToString(copy);
@@ -173,8 +192,9 @@ function renderReadingAtlas(host: HTMLElement, app: App, home: TFile, entries: A
   save.onclick = async () => {
     save.disabled = true;
     try {
+      const snapshot = portableAtlas(atlas);
       const path = await app.fileManager.getAvailablePathForAttachment("最近文档.svg", home.path);
-      await app.vault.create(path, portableAtlas(atlas));
+      await app.vault.create(path, snapshot);
       new Notice("已保存手绘图 · " + path);
     } catch {
       new Notice("手绘图保存失败，请检查附件目录。");

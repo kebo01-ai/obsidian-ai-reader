@@ -177,7 +177,7 @@ body:not(.is-mobile) .mod-root .markdown-reading-view .markdown-rendered a.inter
 
 /* One contour drawing anchored to the window, continuous across ribbon and sidebar. */
 body:not(.is-mobile) {
-  --awb-contours: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 230' fill='none' stroke='%237daba8' stroke-opacity='.50' stroke-width='1'%3E%3Cpath d='M-12 90C42 86 39 30 110 35s56 52 92 57 44-20 93-7 44 37 97 25M-12 102C44 98 45 40 111 46s52 52 90 58 48-21 94-10 49 40 97 28M-12 115c59-6 62-65 125-56s51 54 87 58 50-20 93-10 52 40 99 30M-12 129c62-7 68-64 126-58s49 52 87 58 51-20 91-11 54 41 100 32M-12 144c65-9 74-64 129-57s45 50 86 55 49-20 89-12 56 41 100 34M-12 161c69-13 78-66 131-60s44 49 85 54 48-19 88-12 58 42 100 34M-12 178c73-15 84-67 132-61s44 48 85 52 48-19 87-13 60 41 100 36M-12 198c79-17 87-70 136-65s39 48 83 51 46-18 85-14 59 40 100 36'/%3E%3C/svg%3E");
+  --awb-contours: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 230' fill='none' stroke='black' stroke-opacity='.50' stroke-width='1'%3E%3Cpath d='M-12 90C42 86 39 30 110 35s56 52 92 57 44-20 93-7 44 37 97 25M-12 102C44 98 45 40 111 46s52 52 90 58 48-21 94-10 49 40 97 28M-12 115c59-6 62-65 125-56s51 54 87 58 50-20 93-10 52 40 99 30M-12 129c62-7 68-64 126-58s49 52 87 58 51-20 91-11 54 41 100 32M-12 144c65-9 74-64 129-57s45 50 86 55 49-20 89-12 56 41 100 34M-12 161c69-13 78-66 131-60s44 49 85 54 48-19 88-12 58 42 100 34M-12 178c73-15 84-67 132-61s44 48 85 52 48-19 87-13 60 41 100 36M-12 198c79-17 87-70 136-65s39 48 83 51 46-18 85-14 59 40 100 36'/%3E%3C/svg%3E");
   --ribbon-background: var(--awb-ribbon);
   --ribbon-background-collapsed: var(--awb-ribbon);
   --titlebar-background: transparent;
@@ -187,16 +187,27 @@ body:not(.is-mobile) {
 }
 body:not(.is-mobile) .workspace {
   background-color: var(--background-secondary);
-  background-image: var(--awb-contours), var(--awb-light), var(--awb-sky);
+  background-image: var(--awb-light), var(--awb-sky);
   background-repeat: no-repeat;
-  background-size: clamp(300px, 31vw, 520px) auto, cover, cover;
-  background-position: left -45px bottom -32px, center, center;
+  background-size: cover, cover;
+  background-position: center;
+}
+body:not(.is-mobile) .workspace::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: clamp(300px, 31vw, 520px);
+  aspect-ratio: 380 / 230;
+  pointer-events: none;
+  background-color: var(--awb-ink, #7daba8);
+  mask: var(--awb-contours) left -45px bottom -32px / 100% auto no-repeat;
 }
 /* Retain the host window's native translucency when explicitly enabled in Obsidian. */
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
   body.is-translucent:not(.is-fullscreen, .is-mobile) .workspace {
     background-color: transparent;
-    background-image: var(--awb-contours), var(--awb-light);
+    background-image: var(--awb-light);
   }
 }
 body:not(.is-mobile) .workspace .workspace-split {
@@ -232,8 +243,8 @@ body:not(.is-mobile) .prompt {
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body:not(.is-mobile) .workspace::before { display: none; }
   body:is(.theme-light,.theme-dark):not(.is-mobile) {
-    --awb-contours: none;
     --awb-sky: none;
     --awb-light: none;
     --awb-page-light: none;
