@@ -9,6 +9,10 @@ subtitle: 顺势而为 · 言多必失
 ```
 
 ```ai-reader-home
+pulse
+```
+
+```ai-reader-home
 <!-- ai-reader:pins -->
 - [Google](<https://www.google.com/>)
 - [GitHub](<https://github.com/>)

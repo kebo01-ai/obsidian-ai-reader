@@ -44,6 +44,7 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   await require("./workspace")(m, ok, eq);
   await require("./homepage")(m);
   await require("./home-dashboard")(m);
+  await require("./vault-mcp")(m);
   await require("./home-pulse")(m);
   await require("./editing-toolbar")(m);
   await require("./conversations").run(m);
@@ -95,6 +96,16 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), msg + "  (g
   ok(sents.every((s) => s.text.length > 0), "no empty sentences");
   // short fragments / abbreviations merge back into one sentence (ported behavior)
   ok(m.splitSentences("Dr. Smith et al. showed X.").length === 1, "abbreviations merged, not over-split");
+
+  const stored = {blocks: [], digest: "local-document"};
+  const pendingPdf = {file: {path: "Pending.pdf"}};
+  eq(await m.extractPdfBlocks(pendingPdf, () => true, async () => stored), stored,
+    "a PDF leaf still loading reads from the vault");
+  let readsAfterSwitch = 0;
+  await require("node:assert/strict").rejects(
+    m.extractPdfBlocks(pendingPdf, () => false, async () => { readsAfterSwitch++; return stored; }),
+    /已切换对话/);
+  eq(readsAfterSwitch, 0, "a replaced conversation never starts a PDF read");
 
   // ---- PDF write-back across the same line and a line break ----
   const run = (str, x, y, hasEOL) => ({

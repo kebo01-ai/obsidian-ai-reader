@@ -1,14 +1,13 @@
-/* Reader-selection popup + editor context-menu entries.
- * Ported from zotero-ai-reader's onSelectionPopup / onReaderContextMenu /
- * _explainMessages. In Obsidian the "reader" is the Markdown editor; explain is
- * grounded with retrieval over the note + recent chat, streamed into a floating
- * glass popover, with copy and write-to-note actions. */
-import { Component, Editor, MarkdownRenderer, MarkdownView, Menu, Notice, setIcon, TFile } from "obsidian";
+import { Component, Editor, type FileView, MarkdownRenderer, MarkdownView, Menu, Notice, setIcon, TFile } from "obsidian";
 import type AIReaderPlugin from "./ai-reader/plugin";
 import { historyForModel } from "./ai-reader/citation-evidence";
 import { Block, ChatMessage } from "./types";
 import { onWorkspaceDocument } from "./ai-reader/workspace-documents";
 import { buildRetrievedContext } from "./retrieval";
+
+import { pdfDigest, pdfSelectionMarkup } from "./pdf";
+
+type Passage = {view: MarkdownView; editor: Editor} | {view: FileView; range: Range};
 
 export function registerSelectionUI(plugin: AIReaderPlugin) {
   // context-menu entries (reliable fallback, always available)
@@ -93,19 +92,31 @@ class SelectionPopup {
 
   onMouseUp(ev: MouseEvent) {
     if (this.el && this.el.contains(ev.target as Node)) return; // clicking inside
-    const md = activeMarkdown(this.plugin);
-    if (!md || md.view.containerEl.ownerDocument !== this.doc || !md.view.containerEl.contains(ev.target as Node)) { this.hide(); return; }
-    const text = (md.editor.getSelection() || "").trim();
-    if (!text || !this.plugin.settings.apiKey) { this.hide(); return; }
     const sel = this.doc.getSelection();
-    if (!sel || sel.rangeCount === 0) { this.hide(); return; }
-    let rect: DOMRect;
-    try { rect = sel.getRangeAt(0).getBoundingClientRect(); } catch (e) { this.hide(); return; }
-    if (!rect || (rect.width === 0 && rect.height === 0)) { this.hide(); return; }
-    this.show(text, rect, md);
+    if (ev.button !== 0 || !sel?.rangeCount || sel.isCollapsed) { this.hide(); return; }
+    const range = sel.getRangeAt(0);
+    const target = ev.target as Node;
+    const active = this.plugin.app.workspace.activeLeaf?.view;
+    let passage: Passage;
+    let text: string;
+    if (active?.getViewType() === "pdf" && active.containerEl.contains(target)) {
+      const layer = (n: Node) => (n.nodeType === 1 ? n as Element : n.parentElement)?.closest(".textLayer");
+      if (!active.containerEl.contains(range.commonAncestorContainer) ||
+          !layer(range.startContainer) || !layer(range.endContainer)) { this.hide(); return; }
+      passage = {view: active as FileView, range: range.cloneRange()};
+      text = range.toString().trim();
+    } else {
+      const md = activeMarkdown(this.plugin);
+      if (!md?.view.containerEl.contains(target) || !this.plugin.settings.apiKey) { this.hide(); return; }
+      passage = md;
+      text = md.editor.getSelection().trim();
+    }
+    const rect = range.getBoundingClientRect();
+    if (!text || (!rect.width && !rect.height)) { this.hide(); return; }
+    this.show(text, rect, passage);
   }
 
-  private show(text: string, rect: DOMRect, md: { view: MarkdownView; editor: Editor }) {
+  private show(text: string, rect: DOMRect, passage: Passage) {
     this.hide();
     const win = this.doc.defaultView;
     const lang = this.plugin.settings.language || "中文";
@@ -118,9 +129,7 @@ class SelectionPopup {
       wrap.style.left = Math.max(8, Math.min(rect.left, win.innerWidth - width - 8)) + "px";
       wrap.style.top = Math.max(8, Math.min(y, win.innerHeight - height - 8)) + "px";
     };
-    const file = md.view.file;
-    const from = md.editor.getCursor("from"), to = md.editor.getCursor("to");
-    const selection = md.editor.getRange(from, to);
+    const file = passage.view.file;
     const toolbar = wrap.createDiv({cls: "air-sel-toolbar", attr: {role: "group", "aria-label": "选文操作"}});
 
     const result = wrap.createDiv("air-sel-result"); result.style.display = "none";
@@ -157,9 +166,31 @@ class SelectionPopup {
       } catch (e: any) { if (!signal.aborted) result.setText("出错：" + (e.message || e)); }
     };
 
-    mkItem("引用提问", "quote", true, () => { quoteToSidebar(this.plugin, md.view.file, text); result.style.display = "block"; result.setText("已引用到侧栏输入框"); });
-    mkItem("解释", "book-open", false, () => runStream("解释中", true, async (onDelta, signal) => this.plugin.llm.callLLMStream(await explainMessages(this.plugin, file, text), onDelta, () => signal.aborted, undefined, signal)));
-    mkItem("翻译", "languages", false, () => runStream("翻译中", false, (onDelta, signal) => this.plugin.llm.callLLMStream([{ role: "system", content: "You are a professional translator. Translate into " + lang + ". Output only the translation." }, { role: "user", content: text }], onDelta, () => signal.aborted, undefined, signal)));
+    mkItem("引用提问", "quote", true, () => {
+      if ("range" in passage) {
+        void this.plugin.activateView(file).then(panel => {
+          if (panel?.activePath() === file.path) panel.quoteIntoComposer(text, file.path);
+        });
+      } else quoteToSidebar(this.plugin, file, text);
+      this.hide();
+    });
+    if ("range" in passage) {
+      mkItem("解释", "book-open", false, () => { this.hide(); explainToSidebar(this.plugin, file, text); });
+      const mark = mkItem("高亮", "highlighter", false, async () => {
+        mark.disabled = true;
+        try {
+          if (passage.view.file !== file) throw Error("PDF 已切换，请重新选文。");
+          const {pdf, blocks} = pdfSelectionMarkup(passage.view, passage.range);
+          const digest = pdfDigest(await pdf.getData());
+          await this.plugin.pdfAnnotator.apply({file, digest}, blocks.map(block => ({block})));
+          this.hide();
+          new Notice("已保存 PDF 高亮");
+        } catch (e) { mark.disabled = false; new Notice(e.message); }
+      });
+    } else {
+      mkItem("解释", "book-open", false, () => runStream("解释中", true, async (onDelta, signal) => this.plugin.llm.callLLMStream(await explainMessages(this.plugin, file, text), onDelta, () => signal.aborted, undefined, signal)));
+    }
+    if (this.plugin.settings.apiKey) mkItem("翻译", "languages", false, () => runStream("翻译中", false, (onDelta, signal) => this.plugin.llm.callLLMStream([{ role: "system", content: "You are a professional translator. Translate into " + lang + ". Output only the translation." }, { role: "user", content: text }], onDelta, () => signal.aborted, undefined, signal)));
 
     const copy = actions.createEl("button", { cls: "air-sel-mini", text: "复制" });
     copy.onclick = async () => {
@@ -167,18 +198,23 @@ class SelectionPopup {
       try { await win.navigator.clipboard.writeText(lastResult); copy.setText("已复制"); setTimeout(() => copy.setText("复制"), 1400); }
       catch { copy.setText("复制失败"); setTimeout(() => copy.setText("复制"), 1400); }
     };
-    const write = actions.createEl("button", { cls: "air-sel-mini", text: "写入批注" });
-    write.onclick = () => {
-      if (!lastResult) return;
-      try {
-        if (md.view.file !== file || md.editor.getRange(from, to) !== selection) { write.setText("原选区已变化"); return; }
-        const esc = lastResult.replace(/\n+/g, " ").replace(/%%/g, "%");
-        const selected = escapeHtml(selection);
-        const id = Math.random().toString(36).slice(2, 8);
-        md.editor.replaceRange('<mark class="air-hl" data-air="' + id + '" style="background:#ffd400;color:inherit">' + selected + "</mark>%%air:" + id + " AI 解释：" + esc + "%%", from, to);
-        write.setText("已写入"); setTimeout(() => { if (this.el === wrap) this.hide(); }, 900);
-      } catch (e) { write.setText("写入失败"); }
-    };
+    if ("editor" in passage) {
+      const md = passage;
+      const from = md.editor.getCursor("from"), to = md.editor.getCursor("to");
+      const selection = md.editor.getRange(from, to);
+      const write = actions.createEl("button", { cls: "air-sel-mini", text: "写入批注" });
+      write.onclick = () => {
+        if (!lastResult) return;
+        try {
+          if (md.view.file !== file || md.editor.getRange(from, to) !== selection) { write.setText("原选区已变化"); return; }
+          const esc = lastResult.replace(/\n+/g, " ").replace(/%%/g, "%");
+          const selected = escapeHtml(selection);
+          const id = Math.random().toString(36).slice(2, 8);
+          md.editor.replaceRange('<mark class="air-hl" data-air="' + id + '" style="background:#ffd400;color:inherit">' + selected + "</mark>%%air:" + id + " AI 解释：" + esc + "%%", from, to);
+          write.setText("已写入"); setTimeout(() => { if (this.el === wrap) this.hide(); }, 900);
+        } catch (e) { write.setText("写入失败"); }
+      };
+    }
     place();
     this.sizeObserver = new win.ResizeObserver(place);
     this.sizeObserver.observe(wrap);

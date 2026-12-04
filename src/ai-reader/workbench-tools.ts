@@ -13,7 +13,7 @@ export class WorkbenchFilePicker extends FuzzySuggestModal<TFile> {
   constructor(app: App, collection: Collection, private choose: (file: TFile) => void, except?: TFile) {
     super(app);
     const filters = {
-      document: (f: TFile) => ["md", "pdf"].includes(f.extension),
+      document: (f: TFile) => ["md", "pdf"].includes(f.extension.toLowerCase()),
       base: (f: TFile) => f.extension === "base",
       drawing: (f: TFile) => f.extension === "canvas" || f.extension === "excalidraw" ||
         (f.extension === "md" && (f.name.endsWith(".excalidraw.md") ||
@@ -28,7 +28,7 @@ export class WorkbenchFilePicker extends FuzzySuggestModal<TFile> {
   getItemText(file: TFile) { return file.path; }
   renderSuggestion({item, match}: FuzzyMatch<TFile>, el: HTMLElement) {
     const row = el.createDiv("air-history-row");
-    const icon = item.extension === "base" ? "table-2" : item.extension === "pdf" ? "book-open" : "file";
+    const icon = item.extension === "base" ? "table-2" : item.extension.toLowerCase() === "pdf" ? "book-open" : "file";
     setIcon(row.createSpan("air-history-glyph"), icon);
     const text = row.createDiv("air-history-lines");
     const start = item.path.length - item.name.length;
@@ -44,7 +44,7 @@ export class WorkbenchFilePicker extends FuzzySuggestModal<TFile> {
 
 interface Tool { label: string; detail: string; icon: string; run: () => unknown }
 
-const widgetNames = { ...homeWidgetTitles, pins: "置顶网址", base: "Bases 数据库", desk: "本机资料与 MCP", mcp: "MCP 状态" };
+const widgetNames = { ...homeWidgetTitles, pins: "置顶网址", base: "Bases 数据库", desk: "本机资料与 MCP", ray: "Ray 集群", mcp: "MCP 状态" };
 type WidgetChoice = keyof typeof widgetNames;
 
 class HomeWidgetPicker extends FuzzySuggestModal<WidgetChoice> {
@@ -114,7 +114,7 @@ class WorkbenchTools extends SuggestModal<Tool> {
       run: () => new HomeWidgetPicker(this.app, active).open()});
     const reader = this.host.aiReader;
     if (reader?.conversations) {
-      const file = active && ["md", "pdf"].includes(active.extension) ? active : undefined;
+      const file = active && ["md", "pdf"].includes(active.extension.toLowerCase()) ? active : undefined;
       tools.push({label: file ? "问当前文档" : "打开 AI 对话", detail: file?.basename ?? "AI 助手", icon: "messages-square", run: () => reader.activateView(file)},
         {label: "对话历史", detail: "AI 助手", icon: "history", run: () => reader.openHistory()});
     }

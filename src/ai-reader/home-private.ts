@@ -17,6 +17,7 @@ export async function openPrivateHome(app: App) {
   try {
     const path = await privateHomePath(adapter.getBasePath());
     const modal = new Modal(app);
+    modal.modalEl.addClass("air-dialog");
     modal.titleEl.setText("密钥与配置");
     try {
       const value = await readFile(path, "utf8");

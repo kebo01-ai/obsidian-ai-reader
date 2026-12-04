@@ -3,7 +3,7 @@ import { App, Notice, Plugin, SuggestModal, TFile } from "obsidian";
 type Entry = {file: TFile; label: string; line?: number; link?: string};
 const openTask = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[ \]\s*(.*)$/;
 
-async function openTasks(app: App): Promise<Entry[]> {
+async function openTasks(app: App, signal: AbortSignal): Promise<Entry[]> {
   const groups = app.vault.getMarkdownFiles().map(file => ({
     file, items: app.metadataCache.getFileCache(file)?.listItems?.filter(item => item.task === " "),
   })).filter(group => group.items?.length);
@@ -11,10 +11,11 @@ async function openTasks(app: App): Promise<Entry[]> {
   let next = 0, skipped = 0;
   // Read only indexed task files, and bound concurrent reads on synced vaults.
   const read = async () => {
-    while (next < groups.length) {
+    while (!signal.aborted && next < groups.length) {
       const {file, items} = groups[next++];
       try {
         const lines = (await app.vault.cachedRead(file)).split(/\r?\n/);
+        if (signal.aborted) return;
         for (const item of items) {
           const line = item.position.start.line, match = openTask.exec(lines[line] || "");
           if (match) tasks.push({file, line, label: match[1]});
@@ -23,6 +24,7 @@ async function openTasks(app: App): Promise<Entry[]> {
     }
   };
   await Promise.all(Array.from({length: Math.min(4, groups.length)}, read));
+  if (signal.aborted) return [];
   if (skipped) new Notice("有 " + skipped + " 篇笔记暂时无法读取。");
   return tasks.sort((a,b) => a.file.path.localeCompare(b.file.path) || a.line - b.line);
 }
@@ -41,14 +43,25 @@ function references(app: App, source: TFile) {
 }
 
 class ReadingPicker extends SuggestModal<Entry> {
-  constructor(app: App, private entries: Promise<Entry[]>, private source?: TFile) {
+  private controller = new AbortController();
+  private entries: Promise<Entry[]>;
+  constructor(app: App, private source?: TFile) {
     super(app);
+    this.entries = source ? Promise.resolve(references(app, source)) : openTasks(app, this.controller.signal);
     this.setPlaceholder(source ? "选择要在浮窗编辑的引用笔记" : "按内容或笔记名查找未完成待办");
     this.emptyStateText = source ? "没有匹配的引用笔记" : "没有匹配的未完成待办";
   }
+  onClose() { this.controller.abort(); super.onClose(); }
   async getSuggestions(query: string) {
     const q = query.trim().toLowerCase();
-    return (await this.entries).filter(e => (e.label + " " + e.file.path).toLowerCase().includes(q)).slice(0, this.limit);
+    const entries = await this.entries;
+    if (!q) return entries.slice(0, this.limit);
+    const matches: Entry[] = [];
+    for (const entry of entries) {
+      if ((entry.label + " " + entry.file.path).toLowerCase().includes(q)) matches.push(entry);
+      if (matches.length >= this.limit) break;
+    }
+    return matches;
   }
   renderSuggestion(entry: Entry, row: HTMLElement) {
     row.createDiv({text: entry.label || "空白待办"});
@@ -76,12 +89,12 @@ class ReadingPicker extends SuggestModal<Entry> {
 export function registerReadingNavigation(plugin: Plugin) {
   const app = plugin.app;
   plugin.addCommand({id: "find-open-tasks", name: "查找库中未完成待办", callback: () => {
-    new ReadingPicker(app, openTasks(app)).open();
+    new ReadingPicker(app).open();
   }});
   plugin.addCommand({id: "edit-linked-note-in-window", name: "浮窗编辑本文引用的笔记", checkCallback(checking) {
     const file = app.workspace.getActiveFile();
     if (file?.extension !== "md") return false;
-    if (!checking) new ReadingPicker(app, Promise.resolve(references(app, file)), file).open();
+    if (!checking) new ReadingPicker(app, file).open();
     return true;
   }});
 }

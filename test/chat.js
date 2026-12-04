@@ -8,7 +8,7 @@ function deferred() {
   return {promise, resolve, reject};
 }
 
-module.exports = async function chatTests({ChatHistoryCache, AIReaderView, httpStreamLines, Conversations}) {
+module.exports = async function chatTests({ChatHistoryCache, AIReaderView, httpStreamLines, Conversations, captureEvidence}) {
   const cache = new ChatHistoryCache(undefined, 2);
   const history = [{role: "user", content: "question"}];
   cache.retain("open");
@@ -400,6 +400,51 @@ module.exports = async function chatTests({ChatHistoryCache, AIReaderView, httpS
       plugin.markdownBlocks.get = sourceBlocks;
       delete globalThis.fixtureMarkdownRender;
     }
+    // Reproduce a PDF reply with five evidence IDs, four directives and three passages.
+    {
+      const target = new AIReaderView({}, plugin);
+      target.app = view.app;
+      const blocks = [5, 5, 6, 6, 3].map((page, id) => ({
+        id, page, pageLabel: String(page), type: "paragraph", text: "original passage " + id,
+      }));
+      const source = target.source = {file: pdf, path: pdf.path, kind: "pdf", blocks, pdfDigest: "fixture"};
+      target.ensureBlocks = async () => blocks;
+      const content = "[B0][B1][B2, B3][B4][B4]。另见 [B0]。\n[[hl:1]]\n[[note:2|first]]\n[[hl:3]]\n[[note:3|second]]";
+      const message = {role: "assistant", content, evidence: captureEvidence(content, blocks, "fixture")};
+      const msg = document.createElement("div");
+      msg.className = "air-msg";
+      const bubble = msg.createDiv("air-bubble");
+      const row = msg.createDiv("air-actions");
+      const applyPending = await target.renderInto(bubble, content, source, message);
+      const refs = [...bubble.querySelectorAll(".air-ref")];
+      assert.deepEqual(refs.map(b => b.textContent), ["p5 ×2", "p6 ×2", "p3", "p5"]);
+      assert.match(refs[0].title, /passage 0[\s\S]*passage 1/);
+      assert.deepEqual([...bubble.querySelectorAll(".air-annotation-excerpt")].map(e => e.textContent), blocks.slice(1, 4).map(b => b.text));
+      const buttons = [...bubble.querySelectorAll("button")];
+      assert.deepEqual(buttons.map(b => b.textContent), ["应用划线 p5", "应用批注 p6", "应用批注 p6"]);
+      const bulk = row.querySelector("button"), writes = [], removals = [];
+      target.applyAnnotations = async (_s, items) => {
+        writes.push(items.map(i => [i.block.id, i.comment]));
+        return items.map(i => ({uid: "mark-" + i.block.id, blockId: i.block.id}));
+      };
+      target.removeAnnotations = async (_s, uids) => { removals.push(...uids); return uids.length; };
+      assert.match(bulk.textContent, /\(3\)/);
+      const applying = buttons[0].onclick();
+      await applyPending(); // an overlapping click cannot start another write
+      await applying;
+      assert.match(bulk.textContent, /\(2\)/);
+      await bulk.onclick();
+      assert.deepEqual(writes, [[[1, ""]], [[2, "first"], [3, "second"]]]);
+      assert.equal(bulk.hidden, true);
+      assert.equal(bubble.querySelectorAll(".air-apply-done").length, 3);
+      await bubble.querySelectorAll(".air-apply-del")[2].onclick();
+      assert.deepEqual(removals, ["mark-3"]);
+      assert.match(bulk.textContent, /\(1\)/);
+      assert.equal(bulk.hidden, false);
+      await applyPending();
+      assert.deepEqual(writes[2], [[3, "second"]]);
+      target.releaseRenders();
+    }
     // A disconnect saves both the partial reply and the original quoted question.
     // A cold restore can retry this same turn without duplicating the user message.
     await second.askDocument(b, true);
@@ -453,7 +498,12 @@ module.exports = async function chatTests({ChatHistoryCache, AIReaderView, httpS
       return {promise: Promise.resolve(replacement), destroy: async () => {}};
     }});
     try {
-      await second.askDocument(pdf);
+      const previousRecent = second.app.workspace.getMostRecentLeaf;
+      second.app.workspace.getMostRecentLeaf = () => ({view:{file:pdf,getViewType:()=>'pdf'}});
+      second.contentEl.querySelector('button[aria-label="新对话"]').click();
+      await tick();
+      assert.equal(second.activePath(),pdf.path,'the new chat button uses the current PDF when the sidebar has focus');
+      second.app.workspace.getMostRecentLeaf = previousRecent;
       plugin.llm.streamAnswer = async () => ({text: "证据 [B0]", calls: []});
       await second.send("查阅 PDF");
       const ref = second.contentEl.querySelector(".air-ref");

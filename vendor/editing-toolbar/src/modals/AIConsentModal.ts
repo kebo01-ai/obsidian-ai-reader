@@ -37,7 +37,7 @@ export class AIConsentModal extends Modal {
     });
     hero.createDiv({
       cls: "editing-toolbar-ai-consent-note",
-      text: t("Sign in to PKMer AI for free managed AI, or use your own compatible model."),
+      text: t("Use the model configured in Models and chat."),
     });
 
     const features = contentEl.createDiv("editing-toolbar-ai-consent-section");
@@ -57,7 +57,7 @@ export class AIConsentModal extends Modal {
     });
     const privacyList = privacy.createDiv("editing-toolbar-ai-consent-list");
     this.createListItem(privacyList, t("The plugin itself does not intentionally store your note content."));
-    this.createListItem(privacyList, t("AI requests are sent only to the provider you choose, such as PKMer AI or your custom model."));
+    this.createListItem(privacyList, t("Selected text and nearby context are sent to your configured model."));
     this.createListItem(privacyList, t("Those requests remain subject to the provider privacy policy, terms, and model rules."));
     this.createListItem(privacyList, t("You can turn AI off at any time in settings."));
 

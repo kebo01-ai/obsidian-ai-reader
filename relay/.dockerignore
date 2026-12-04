@@ -1,0 +1,5 @@
+*
+!package.json
+!package-lock.json
+!http.cjs
+!server.cjs

@@ -22,7 +22,6 @@ import {
 } from "./canvasScene";
 import { resolveRewriteContext } from "./editorContext";
 import { getAIErrorMessage } from "./errorHandling";
-import { PKMerAuthService } from "./PKMerAuthService";
 import { CANVAS_SKILL_GUIDE, getAIToolboxArtifactKind, getAIToolboxPrompt } from "./toolboxActions";
 import { DEFAULT_REWRITE_ACTIONS, type RewriteArtifactKind, type RewriteArtifactRequest, type RewriteArtifactResult, type RewriteInstruction } from "./types";
 import { createAIEditorExtensions, startRewriteEffect, triggerCompletionEffect } from "./extensions";
@@ -47,7 +46,7 @@ const TOOLBAR_AI_BUSY_COUNT_ATTR = "data-editing-toolbar-ai-busy-count";
 
 export class AIEditorManager {
   private plugin: EditingToolbarPlugin;
-  private authService: PKMerAuthService;
+  private customKey = "";
   private aiService: ToolbarAIService;
   private inlineCustomPromptEl: HTMLElement | null = null;
   private inlineCustomPromptTextarea: HTMLTextAreaElement | null = null;
@@ -57,21 +56,16 @@ export class AIEditorManager {
 
   constructor(plugin: EditingToolbarPlugin) {
     this.plugin = plugin;
-    this.authService = new PKMerAuthService(plugin);
-    this.aiService = new ToolbarAIService(plugin, this.authService);
+    this.aiService = new ToolbarAIService(plugin, () => this.customKey);
   }
 
   onload(): void {
-    this.authService.loadSecrets();
-    void this.authService.syncLoginState();
-    void this.authService.migrateCustomModelApiKeyFromSettings();
-    const registerHandler = this.plugin.registerObsidianProtocolHandler.bind(this.plugin);
-    if (typeof registerHandler === "function") {
-      registerHandler("editing-toolbar-pkmer-auth", async (params: Record<string, string>) => {
-        if (params.code && params.state) {
-          await this.authService.handleOAuthCallback(params.code, params.state);
-        }
-      });
+    const custom = this.plugin.settings.ai.customModel;
+    this.customKey = this.plugin.app.secretStorage?.getSecret("editing-toolbar-custom-model-api-key") || custom.apiKey || "";
+    if (custom.apiKey && this.hasSecureStorage()) {
+      this.saveCustomModelApiKey(this.customKey);
+      custom.apiKey = "";
+      void this.plugin.saveSettings();
     }
 
     this.plugin.registerEvent?.(
@@ -98,7 +92,7 @@ export class AIEditorManager {
 
   onunload(): void {
     this.closeInlineCustomPrompt();
-    this.authService.onunload();
+    this.customKey = "";
   }
   async maybeShowAIOnboarding(): Promise<void> {
     if (this.plugin.settings.ai.enabled || this.plugin.settings.ai.onboardingShown) {
@@ -184,93 +178,33 @@ export class AIEditorManager {
     });
   }
 
-  async loginWithPKMer(): Promise<void> {
-    await this.authService.login();
-  }
-
-  async logoutFromPKMer(): Promise<void> {
-    await this.authService.logout();
-  }
-
-  async refreshPKMerQuota(): Promise<void> {
-    const quota = await this.authService.refreshQuota();
-    if (!quota) {
-      new Notice(t("Unable to refresh PKMer quota."));
-      return;
-    }
-    new Notice(`${t("PKMer quota refreshed:")} ${Number((quota.quota / 500000).toFixed(2))}`);
-  }
-
-  getPKMerStatusText(): string {
-    const userInfo = this.plugin.settings.ai.pkmer.userInfo;
-    if (!userInfo) {
-      return t("Not logged in");
-    }
-
-    const parts: string[] = [];
-    if (userInfo.name) parts.push(userInfo.name);
-    if (userInfo.email) parts.push(userInfo.email);
-    if (userInfo.ai_quota?.quota !== undefined) {
-      parts.push(`${t("Quota")}: ${Number((userInfo.ai_quota.quota / 500000).toFixed(2))}`);
-    }
-    return parts.join(" / ") || t("Logged in");
-  }
-
   hasSecureStorage(): boolean {
-    return this.authService.hasSecureStorage;
+    return !!this.plugin.app.secretStorage?.setSecret;
   }
 
-  async getToolbarRouteState(): Promise<"pkmer" | "custom" | "unavailable"> {
-    const pkmerAvailable = await this.isPKMerAvailable();
-    if (pkmerAvailable) {
-      return "pkmer";
-    }
-
-    if (this.aiService.hasCustomProviderConfigured()) {
-      return "custom";
-    }
-
-    return "unavailable";
+  hasModel(): boolean {
+    return this.plugin.settings.ai.enableCustomModel
+      ? this.aiService.hasCustomProviderConfigured()
+      : !!this.plugin.readerModel?.isConfigured();
   }
 
-  async getProviderRouteStatusText(): Promise<string> {
-    try {
-      const pkmerAvailable = await this.isPKMerAvailable();
-      const customAvailable = this.aiService.hasCustomProviderConfigured();
-
-      if (pkmerAvailable && customAvailable) {
-        return t("Current route: PKMer AI. If unavailable, it falls back to your custom model.");
-      }
-
-      if (pkmerAvailable) {
-        return t("Current route: PKMer AI.");
-      }
-
-      if (customAvailable) {
-        return t("Current route: Custom model.");
-      }
-
-      if (this.plugin.settings.ai.enableCustomModel) {
-        return t("No provider available. Log in to PKMer or complete the custom model settings.");
-      }
-
-      return t("No provider available. Log in to PKMer to enable AI.");
-    } catch (error) {
-      console.error("[AI Settings] Failed to determine provider route:", error);
-      return t("Unable to determine current AI route.");
-    }
+  modelSetupHint(): string {
+    return this.plugin.settings.ai.enableCustomModel
+      ? t("Please fill in the required custom model settings first.")
+      : t("Configure a model in AI-Reader → Models and chat.");
   }
 
   hasCustomModelApiKey(): boolean {
-    return !!this.authService.customModelApiKey;
+    return !!this.customKey;
   }
 
   saveCustomModelApiKey(apiKey: string): void {
-    this.authService.setCustomModelApiKey(apiKey);
+    this.customKey = apiKey.trim();
+    this.plugin.app.secretStorage?.setSecret("editing-toolbar-custom-model-api-key", this.customKey);
   }
 
   clearCustomModelApiKey(): void {
-    this.authService.clearCustomModelApiKey();
+    this.saveCustomModelApiKey("");
   }
 
   hasCustomModelReadyForTest(): boolean {
@@ -401,8 +335,8 @@ export class AIEditorManager {
       return false;
     }
 
-    if ((await this.getToolbarRouteState()) === "unavailable") {
-      new Notice(await this.getProviderRouteStatusText());
+    if (!this.hasModel()) {
+      new Notice(this.modelSetupHint());
       return false;
     }
 
@@ -459,8 +393,8 @@ export class AIEditorManager {
       return false;
     }
 
-    if ((await this.getToolbarRouteState()) === "unavailable") {
-      new Notice(await this.getProviderRouteStatusText());
+    if (!this.hasModel()) {
+      new Notice(this.modelSetupHint());
       return false;
     }
 
@@ -518,8 +452,8 @@ export class AIEditorManager {
       return false;
     }
 
-    if ((await this.getToolbarRouteState()) === "unavailable") {
-      new Notice(await this.getProviderRouteStatusText());
+    if (!this.hasModel()) {
+      new Notice(this.modelSetupHint());
       return false;
     }
 
@@ -561,8 +495,8 @@ export class AIEditorManager {
       return false;
     }
 
-    if ((await this.getToolbarRouteState()) === "unavailable") {
-      new Notice(await this.getProviderRouteStatusText());
+    if (!this.hasModel()) {
+      new Notice(this.modelSetupHint());
       return false;
     }
 
@@ -2023,8 +1957,8 @@ export class AIEditorManager {
           return;
         }
 
-        if ((await this.getToolbarRouteState()) === "unavailable") {
-          new Notice(await this.getProviderRouteStatusText());
+        if (!this.hasModel()) {
+          new Notice(this.modelSetupHint());
           return;
         }
 
@@ -2464,10 +2398,6 @@ export class AIEditorManager {
     return null;
   }
 
-  private async isPKMerAvailable(): Promise<boolean> {
-    const verified = await this.authService.verify();
-    return verified && !!this.authService.aiToken;
-  }
 
   private addToHistory(prompt: string): void {
     const history = this.plugin.settings.ai.customPromptHistory || [];

@@ -1,5 +1,5 @@
 /* Read text and its positions from the open Obsidian PDF.js viewer. */
-import { loadPdfJs } from "obsidian";
+import { loadPdfJs, type FileView, type View } from "obsidian";
 import { createHash } from "crypto";
 import { Block, PdfQuad } from "./types";
 import { splitSentences } from "./source";
@@ -96,16 +96,12 @@ export function pdfDigest(bytes: ArrayBuffer | Uint8Array): string {
   return createHash("sha256").update(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).digest("hex");
 }
 
-export async function extractPdfBlocks(view: any, isCurrent = () => true): Promise<{ blocks: Block[]; digest: string }> {
-  const file = view?.file;
-  let doc = pdfViewerOf(view)?.pdfDocument;
-  // "file-open" can fire while the internal PDF view is still being attached.
-  for (let i = 0; !doc && view && i < 40 && isCurrent() && view.file === file; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 75));
-    doc = pdfViewerOf(view)?.pdfDocument;
-  }
-  if (!isCurrent() || view?.file !== file) throw new Error("PDF 已切换，请重试。");
-  if (!doc?.getPage) throw new Error("请等 PDF 在 Obsidian 内置阅读器中加载完成后重试。");
+export async function extractPdfBlocks(view: View | undefined, isCurrent: () => boolean,
+  readFile: () => Promise<{blocks: Block[]; digest: string}>) {
+  if (!isCurrent()) throw new Error("已切换对话");
+  const doc = pdfViewerOf(view)?.pdfDocument;
+  // A leaf may exist before its PDF.js viewer has attached.
+  if (!doc?.getPage) return readFile();
   return readPdfDocument(doc, pdfDigest(await doc.getData()), isCurrent);
 }
 
@@ -137,4 +133,48 @@ async function readPdfDocument(doc: any, digest: string, isCurrent: () => boolea
 export function pdfGoToPage(view: any, page: number) {
   const viewer = pdfViewerOf(view);
   if (viewer?.pdfDocument) viewer.currentPageNumber = page;
+}
+
+// Capture only glyphs in the selected range; page containers and marked-content spans
+// may also have client rects covering entire lines or pages.
+export function pdfSelectionMarkup(view: FileView, range: Range) {
+  const viewer = pdfViewerOf(view);
+  const pdf = viewer?.pdfDocument;
+  const file = view.file;
+  if (!pdf || !file || !view.containerEl.contains(range.commonAncestorContainer)) throw Error("PDF 选区已变化，请重新选文。");
+  const pageAt = (node: Node) => Number(node.parentElement?.closest<HTMLElement>(".page[data-page-number]")?.dataset.pageNumber);
+  const first = pageAt(range.startContainer), last = pageAt(range.endContainer);
+  if (!first || !last || first > last) throw Error("无法定位选区所在页。");
+  const blocks: Block[] = [];
+  for (let page = first; page <= last; page++) {
+    const pageView = viewer.getPageView(page - 1);
+    const layer: HTMLElement = pageView?.div?.querySelector(".textLayer");
+    const canvas: HTMLElement = pageView?.div?.querySelector(".canvasWrapper");
+    const viewport = pageView?.viewport;
+    if (!layer || !canvas || !viewport) throw Error("请等选中页面加载后再划线。");
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) throw Error("无法定位 PDF 页面。");
+    const point = (x: number, y: number): [number,number] => viewport.convertToPdfPoint(
+      (x - bounds.left) * viewport.width / bounds.width, (y - bounds.top) * viewport.height / bounds.height);
+    const quads: PdfQuad[] = [];
+    const text: string[] = [];
+    const walker = layer.ownerDocument.createTreeWalker(layer, 4 /* SHOW_TEXT */);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      const part = layer.ownerDocument.createRange();
+      part.selectNodeContents(node);
+      if (node === range.startContainer) part.setStart(node, range.startOffset);
+      if (node === range.endContainer) part.setEnd(node, range.endOffset);
+      const selected = part.toString();
+      if (!selected.trim()) continue;
+      text.push(selected);
+      for (const r of Array.from(part.getClientRects())) {
+        if (r.width && r.height) quads.push([...point(r.left,r.top), ...point(r.right,r.top),
+          ...point(r.left,r.bottom), ...point(r.right,r.bottom)]);
+      }
+    }
+    if (quads.length) blocks.push({id: page, type: "paragraph", text: text.join(" "), page, pageLabel: String(page), pdfQuads: quads});
+  }
+  if (!blocks.length) throw Error("没有可划线的 PDF 文本。");
+  return {file, pdf, blocks};
 }

@@ -5,3 +5,5 @@ main.js
 data.json
 cache/
 test/_bundle*.cjs
+
+/relay/.env

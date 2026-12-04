@@ -1,3 +1,4 @@
+import { connectionIndicators } from "./mcp/status";
 import { App, MarkdownRenderChild, type MarkdownPostProcessorContext, Modal, Notice, TFile, setIcon } from "obsidian";
 import type MakeMDPlugin from "../main";
 import { openWorkbenchTools } from "./workbench-tools";
@@ -9,6 +10,7 @@ import { parseHomeWidget } from "./home-widget-config";
 import { addHomeWidgetEditButton, prepareHomeWidgetEdit } from "./home-widget-editor";
 import { Pin, readPins, updatePins } from "./home-pins";
 import { openPrivateHome } from "./home-private";
+import { HomeRay } from "./home-ray";
 import { localEndpoint, probeMcp } from "./home-mcp";
 
 function iconButton(parent: HTMLElement, icon: string, label: string) {
@@ -21,6 +23,7 @@ class PinsModal extends Modal {
   constructor(app: App, private pins: Pin[], private savePins: (pins: Pin[]) => Promise<unknown>) { super(app); }
 
   onOpen() {
+    this.modalEl.addClass("air-dialog");
     this.titleEl.setText("管理置顶网址");
     const body = this.contentEl;
     const list = body.createDiv("air-home-pin-editor");
@@ -106,6 +109,7 @@ class EndpointModal extends Modal {
   constructor(app: App, private value: string, private apply: (value: string) => void) { super(app); }
 
   onOpen() {
+    this.modalEl.addClass("air-dialog");
     this.titleEl.setText("本机 MCP 地址");
     const form = this.contentEl.createEl("form", {cls:"air-home-endpoint"});
     const label = form.createEl("label", {text:"Streamable HTTP 端点"});
@@ -126,7 +130,7 @@ class HomeControls extends MarkdownRenderChild {
   private controller?: AbortController;
   private lastStatus!: HTMLElement;
   private refresh!: HTMLButtonElement;
-  constructor(el: HTMLElement, private app: App, private file: TFile, private mode: string) { super(el); }
+  constructor(el: HTMLElement, private app: App, private file: TFile, private mode: string, private host: MakeMDPlugin) { super(el); }
 
   private endpoint(value?: string): string {
     const key = "ai-reader:home-mcp-endpoint";
@@ -153,6 +157,24 @@ class HomeControls extends MarkdownRenderChild {
       setIcon(manage.createSpan(),"sliders-horizontal");
       manage.createSpan({text:"管理置顶网址"});
       manage.onclick = () => managePins(this.app, this.file);
+    }
+    const service = this.host.vaultMcp;
+    if (service) {
+      const owned = root.createDiv("air-home-service");
+      setIcon(owned.createSpan("air-home-service-icon"), "plug");
+      const info = owned.createDiv("air-home-service-info");
+      info.createEl("strong", {text:"AI-Reader MCP"});
+      const state = info.createDiv({cls:"air-home-service-state", attr:{role:"status"}});
+      const updateIndicators = connectionIndicators(state);
+      const activity = info.createDiv("air-home-service-state");
+      this.register(service.watch(() => {
+        updateIndicators(service.localState, service.remoteState);
+        const read = service.lastRead;
+        activity.hidden = !read;
+        if (read) activity.setText("最近读取 · " + read.agent + " · " + read.at.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}));
+      }));
+      iconButton(owned,"settings-2","配置 MCP Server").onclick = () => this.host.openMcpSettings();
+      if (!this.endpoint()) return;
     }
     const panel = root.createDiv("air-home-service");
     const emblem = panel.createSpan("air-home-service-icon");
@@ -201,8 +223,15 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
       renderShortcuts(el, source, plugin.app, file, ctx);
       return;
     }
+    if (mode.split(/\r?\n/, 1)[0] === "ray") {
+      ctx.addChild(new HomeRay(el, plugin.app, source, async () => {
+        const apply = prepareHomeWidgetEdit(await plugin.app.vault.read(file), source, ctx.getSectionInfo(el));
+        return async updated => { await plugin.app.vault.process(file, current => apply(current, updated)); };
+      }));
+      return;
+    }
     if (!mode || mode === "desk" || mode === "mcp") {
-      ctx.addChild(new HomeControls(el, plugin.app, file, mode));
+      ctx.addChild(new HomeControls(el, plugin.app, file, mode, plugin));
       return;
     }
     let widget: ReturnType<typeof parseHomeWidget>;
@@ -221,14 +250,14 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
           const reader = plugin.aiReader;
           if (!reader?.conversations) { new Notice("AI 对话正在加载，请稍后再试。"); return; }
           const workspace = plugin.app.workspace;
-          const existing = workspace.getLeavesOfType(file.extension === "pdf" ? "pdf" : "markdown")
+          const existing = workspace.getLeavesOfType(file.extension.toLowerCase() === "pdf" ? "pdf" : "markdown")
             .find(leaf => leaf.getViewState().state?.file === file.path);
           if (existing) await workspace.revealLeaf(existing);
           else await workspace.getLeaf("tab").openFile(file);
           await reader.activateView(file);
         } catch { new Notice("打开 AI 对话失败，请重试。"); }
       };
-      ctx.addChild(new HomeStudio(el, plugin.app, file, options, pulse(),
+      ctx.addChild(new HomeStudio(el, plugin.app, file, options, options.pulse === true ? pulse() : undefined,
         () => plugin.aiReader, selected => void open(selected), () => openWorkbenchTools(plugin), edit));
     } else if (kind === "pulse") {
       ctx.addChild(new HomeActivity(el.createDiv("air-pulse-embed"), plugin.app, pulse(), () => plugin.aiReader, options, edit));

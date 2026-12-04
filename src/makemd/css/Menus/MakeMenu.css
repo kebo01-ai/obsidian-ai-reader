@@ -10,13 +10,7 @@
   width: 16px;
   height: 16px;
 }
-.cm-focused .cm-active.mk-placeholder:before {
-  content: attr(data-ph);
-  color: var(--mk-ui-text-tertiary);
-  position: absolute;
-}
-
-.mk-floweditor .cm-active.mk-placeholder:before {
+:is(.cm-focused, .mk-floweditor) .cm-active.mk-placeholder:not(:has(.cm-ai-loading, .cm-ai-ghost-text))::before {
   content: attr(data-ph);
   color: var(--mk-ui-text-tertiary);
   position: absolute;

@@ -52,6 +52,7 @@ declare module "obsidian" {
 	}
 
 	interface Commands {
+		listCommands(): Command[];
 		commands: Record<string, Command>;
 		addCommand(cmd: Command): void;
 		removeCommand(cmd: string): void;

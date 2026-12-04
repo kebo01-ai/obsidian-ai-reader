@@ -28,6 +28,7 @@ import { UpdateNoticeModal } from "src/modals/updateModal";
 import { StatusBar } from "src/components/StatusBar";
 import { CommandsManager } from "src/commands/commands";
 import { InsertLinkModal } from "src/modals/insertLinkModal";
+import type { ReaderModel } from "src/ai/reader-model";
 import { AIEditorManager } from "src/ai/AIEditorManager";
 import { AI_TOOLBAR_COMMAND_ID, createAIToolbarCommand } from "src/ai/toolbarCommand";
 import { shouldShowAIFeatures } from "src/util/locale";
@@ -283,6 +284,7 @@ export default class editingToolbarPlugin extends Plugin {
     this.app.commands.executeCommandById(this.getPluginCommandId(commandId));
   }
 
+  readerModel?: ReaderModel;
   openHostedSettings?: () => void;
   refreshHostedSettings?: () => void;
 
@@ -1044,6 +1046,17 @@ this.app.workspace.onLayoutReady(async () => {
   async loadSettings() {
     const loadedData = await this.loadData();
     const loadedAI = loadedData?.ai;
+    // Drop retired account data when upgrading a hosted toolbar profile.
+    const retiredKeys = ["pkmer", "pkmerModel", "pkmerModelRouting", "pkmerApiBaseUrl", "providerMode"];
+    const migrateAccount = loadedAI && retiredKeys.some(key => Object.prototype.hasOwnProperty.call(loadedAI, key));
+    if (migrateAccount) {
+      for (const key of retiredKeys) delete loadedAI[key];
+      const secrets = this.app.secretStorage;
+      for (const suffix of ["access-token", "refresh-token", "ai-token"]) {
+        const key = "editing-toolbar-pkmer-" + suffix;
+        if (secrets?.getSecret(key)) secrets.setSecret(key, "");
+      }
+    }
     const legacyCustomModelConfigured = !!(
       loadedAI?.customModel?.baseUrl?.trim?.() ||
       loadedAI?.customModel?.model?.trim?.() ||
@@ -1065,14 +1078,6 @@ this.app.workspace.onLayoutReady(async () => {
       ...DEFAULT_SETTINGS.ai,
       ...(loadedAI || {}),
       enableCustomModel: loadedAI?.enableCustomModel ?? legacyCustomModelConfigured,
-      pkmerModelRouting: {
-        ...DEFAULT_SETTINGS.ai.pkmerModelRouting,
-        ...(loadedAI?.pkmerModelRouting || {}),
-      },
-      pkmer: {
-        ...DEFAULT_SETTINGS.ai.pkmer,
-        ...(loadedAI?.pkmer || {}),
-      },
       customModel: {
         ...DEFAULT_SETTINGS.ai.customModel,
         ...(loadedAI?.customModel || {}),
@@ -1088,17 +1093,6 @@ this.app.workspace.onLayoutReady(async () => {
     if (loadedAI !== undefined && loadedAI?.onboardingShown === undefined) {
       this.settings.ai.onboardingShown = true;
     }
-    if (loadedAI?.pkmerModelRouting === undefined && loadedAI?.pkmerModel?.trim?.()) {
-      const legacyModel = loadedAI.pkmerModel.trim();
-      this.settings.ai.pkmerModelRouting = {
-        mode: "manual",
-        completion: legacyModel,
-        rewrite: legacyModel,
-        reasoning: legacyModel,
-        artifact: legacyModel,
-      };
-    }
-
     this.syncAIToolbarCommandVisibility();
 
     // 配置迁移逻辑：将旧的 positionStyle 配置迁移到新的 enable 开关
@@ -1125,9 +1119,8 @@ this.app.workspace.onLayoutReady(async () => {
           break;
       }
 
-      // 保存迁移后的配置
-      await this.saveSettings();
     }
+    if (migrateAccount || (isLegacyConfig && this.settings.positionStyle)) await this.saveSettings();
   }
 
   // 获取当前位置样式对应的命令配置

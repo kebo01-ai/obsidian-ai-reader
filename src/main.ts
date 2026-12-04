@@ -149,6 +149,8 @@ import { AIReaderSettingTab } from "./settings";
 import { registerWorkbenchPalette } from "./ai-reader/palette";
 import "./ai-reader/palette.css";
 import { registerWorkbenchTools } from "./ai-reader/workbench-tools";
+import { VaultMcp } from "./ai-reader/mcp/service";
+import { McpSettings } from "./ai-reader/mcp/settings";
 import { registerHomeDashboard } from "./ai-reader/home-dashboard";
 import "./ai-reader/home-dashboard.css";
 import "./ai-reader/home-widget-editor.css";
@@ -172,6 +174,8 @@ export default class MakeMDPlugin extends Plugin implements IMakeMDPlugin {
   superstate: Superstate;
   ui: ObsidianUI;
   aiReader?: AIReaderPlugin;
+  vaultMcp: VaultMcp;
+  openMcpSettings() { new McpSettings(this.app, this.vaultMcp).open(); }
   private workbenchSettings: WorkbenchSettings;
   openReaderSettings() { this.workbenchSettings.openPage("reader"); }
 
@@ -625,6 +629,8 @@ public basics: MakeBasicsPlugin;
 
   async onload() {
     const start = Date.now();
+    this.vaultMcp = new VaultMcp(this.app);
+    this.addCommand({id:"manage-mcp", name:"配置 MCP Server", callback:() => this.openMcpSettings()});
     const settings = await this.readWorkspaceSettings(true);
     if (this.disposed) return;
     this.mdbFileAdapter = new MDBFileTypeAdapter(this);
@@ -718,14 +724,14 @@ this.markdownAdapter = new ObsidianMarkdownFiletypeAdapter(this);
     }
 
     this.loadCommands();
-    this.aiReader = new AIReaderPlugin(this);
-    await this.aiReader.onload();
+    const reader = this.aiReader = new AIReaderPlugin(this);
+    await reader.onload();
     if (this.disposed) return;
     this.workbenchSettings = new WorkbenchSettings(this.app, this, new AIReaderSettingTab(this.app, this.aiReader), new MakeMDPluginSettingsTab(this.app, this));
     this.addSettingTab(this.workbenchSettings);
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed) return;
-      void loadEditingToolbar(this, this.workbenchSettings).catch(error => {
+      void loadEditingToolbar(this, this.workbenchSettings, reader).catch(error => {
         console.error("AI Reader could not load the editing toolbar", error);
         if (!this.disposed) new Notice("编辑工具栏加载失败，请检查工具栏配置。");
       });
@@ -855,7 +861,7 @@ this.markdownAdapter = new ObsidianMarkdownFiletypeAdapter(this);
       const local = await this.localReaderTarget();
       if (local) return await readLocalReaderSettings(local);
     } catch {
-      new Notice("AI 工作台无法读取本机模型配置，请检查配置文件链接。");
+      new Notice("AI-Reader 无法读取本机模型配置，请检查配置文件链接。");
     }
     const data = (await this.loadData()) || {};
     if (data.aiReader && typeof data.aiReader === "object") return data.aiReader;
@@ -903,6 +909,7 @@ this.markdownAdapter = new ObsidianMarkdownFiletypeAdapter(this);
 
   onunload() {
     this.disposed = true;
+    this.vaultMcp?.close();
     this.superstate?.dispose();
     this.aiReader?.onunload();
     this.obsidianAdapter?.persister.unload();

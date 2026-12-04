@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, Setting, setIcon } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import "./ai-reader/settings.css";
 import { httpText } from "./net";
 import type AIReaderPlugin from "./ai-reader/plugin";
@@ -30,15 +30,12 @@ export class AIReaderSettingTab extends PluginSettingTab {
     };
 
     containerEl.addClass("air-settings");
-    containerEl.createEl("h2", {text: "模型与对话"});
-    const section = (name: string, icon: string) => {
+    const section = (name: string) => {
       const group = containerEl.createEl("section", {cls: "air-settings-section"});
-      const header = group.createEl("h3");
-      setIcon(header.createSpan({cls: "air-settings-icon", attr: {"aria-hidden": "true"}}), icon);
-      header.createSpan({text: name});
+      group.createEl("h3", {text: name});
       return group.createDiv("air-settings-rows");
     };
-    const connection = section("模型连接", "plug-zap");
+    const connection = section("模型连接");
     let revision = 0;
     const connectionChanged = () => {
       revision++;
@@ -89,7 +86,9 @@ export class AIReaderSettingTab extends PluginSettingTab {
       } finally { b.setDisabled(false); }
     }));
 
-    const reading = section("回答与上下文", "message-square-text");
+    new Setting(section("外部工具")).setName("MCP Server").setDesc("管理共享文件夹、本地连接和服务器中继。")
+      .addButton(b => b.setButtonText("配置服务").onClick(() => this.plugin.host.openMcpSettings()));
+    const reading = section("回答与上下文");
     new Setting(reading)
       .setName("回答语言").setDesc("用于 AI 回答和选文翻译")
       .addDropdown((d) => d.addOption("中文", "中文").addOption("English", "English").addOption("日本語", "日本語")
@@ -111,7 +110,7 @@ export class AIReaderSettingTab extends PluginSettingTab {
       .setName("联网搜索密钥").setDesc("使用 Serper 搜索网页时填写。")
       .addText((t) => { t.setPlaceholder("serper.dev — web_search 必填").setValue(s.serperKey).onChange(v => { s.serperKey = v.trim(); save(); }); t.inputEl.type = "password"; });
 
-    const editing = section("编辑工具", "pencil-line");
+    const editing = section("编辑工具");
     const prefs = this.plugin.editorPreferences;
     for (const [key, name] of [
       ["twitterEmoji", "在阅读视图和表情选择器中显示 Twitter Emoji（通过 CDN 加载）"],

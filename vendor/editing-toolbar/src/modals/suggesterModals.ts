@@ -218,8 +218,12 @@ export class CommandPicker extends FuzzySuggestModal<Command> {
   }
 
   getItems(): Command[] {
-    //@ts-expect-error - Obsidian API type mismatch
-    return window.app.commands.listCommands();
+    const registry = this.plugin.app.commands;
+    const visible: Command[] = registry.listCommands();
+    if (!this.plugin.openHostedSettings) return visible;
+    const prefix = this.plugin.manifest.id + ":";
+    return [...visible.filter(command => !command.id.startsWith(prefix)),
+      ...Object.values(registry.commands).filter(command => command.id.startsWith(prefix))];
   }
 
   getItemText(item: Command): string {

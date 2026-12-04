@@ -1,4 +1,4 @@
-# AI 工作台 for Obsidian — developer notes
+# AI-Reader for Obsidian — developer notes
 
 An Obsidian desktop plugin (TypeScript + esbuild) with stable plugin ID `ai-reader` and a standalone theme in `themes/Reading Atlas/`. It combines the AI Reader feature set with the vendored Make.md workspace implementation. The AI Reader layer is under `src/ai-reader/`; Make.md sources are under `src/makemd/`; the unified entry point is `src/main.ts`.
 The panel is an `ItemView` in `src/view.ts`; the AI Reader feature adapter is `src/ai-reader/plugin.ts`; the provider layer is `src/llm.ts`;

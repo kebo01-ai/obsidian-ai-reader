@@ -1,0 +1,251 @@
+import type { App, FileSystemAdapter } from 'obsidian';
+import { createServer, type Server } from 'http';
+import { createHash, randomBytes, X509Certificate } from 'crypto';
+import { mkdir, realpath, readFile } from 'fs/promises';
+import { homedir } from 'os';
+import { join, dirname } from 'path';
+import { probeEndpoint } from '../home-mcp';
+import { writeAtomicJson } from '../local-reader-settings';
+import type { Envelope, ToolEvent } from './protocol';
+import { inside, safePath, validWriteFolder, vaultRootScope } from './scope';
+import { mcpHttp, fail } from '../../../relay/http.cjs';
+
+type Grant = {name:string; folder:string; hash:string};
+export type Options = {local:boolean; port:number; remote:boolean; url:string; deviceKey:string; caPem?:string};
+type Share = {folder: string; writeFolder?: string; pdf?: boolean; token: string};
+type Config = Options & {grants: Grant[]; share?: Share};
+export type Connection = 'local' | 'remote';
+export type ClientFormat = 'json' | 'toml';
+const newToken = () => 'air_' + randomBytes(32).toString('hex');
+const tokenPattern = /^air_[0-9a-f]{64}$/;
+
+function relayHashes(config: Config) {
+  const hashes = config.grants.map(grant => grant.hash);
+  if (config.share) hashes.push(hash(config.share.token));
+  return hashes;
+}
+const defaults: Config = {local:false, port:27125, remote:false, url:'', deviceKey:'', grants:[]};
+const hash = (s:string) => createHash('sha256').update(s).digest('hex');
+
+export function deviceAddress(raw: string) {
+  const url = new URL(raw);
+  if (url.protocol !== 'wss:' && !(url.protocol === 'ws:' && url.hostname === '127.0.0.1')) throw Error('中继地址须使用 wss://，本机测试可用 ws://127.0.0.1');
+  if (url.pathname !== '/device' || url.username || url.password || url.search || url.hash) throw Error('请填写以 /device 结尾的中继地址');
+  return url.href;
+}
+
+export class VaultMcp {
+  config: Config = {...defaults, grants:[]};
+  localState = '已关闭';
+  remoteState = '已关闭';
+  readonly recentCalls: (ToolEvent & {at:string; connection:Connection})[] = [];
+  lastRead?: {agent:string; at:Date};
+  private listeners = new Set<() => void>();
+  private base: string;
+  private configPath: string;
+  private chain: Promise<void>;
+  private closed = false;
+  private server?: Server;
+  private socket?: WebSocket;
+  private retry?: ReturnType<typeof setTimeout>;
+  private active = 0;
+  private editing = new Set<string>();
+  constructor(private app: App, private configDir = join(homedir(), '.ai-reader', 'mcp')) {
+    this.chain = this.load().catch(() => { this.localState = '无法载入本机授权配置'; this.notify(); });
+  }
+  ready() { return this.chain; }
+  watch(fn: () => void) { this.listeners.add(fn); fn(); return () => { this.listeners.delete(fn); }; }
+  private notify() { for (const fn of this.listeners) fn(); }
+  private async load() {
+    this.base = await realpath((this.app.vault.adapter as FileSystemAdapter).getBasePath());
+    const path = join(this.configDir, hash(this.base) + '.json');
+    let config = this.config;
+    try { config = JSON.parse(await readFile(path,'utf8')); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!Array.isArray(config.grants) || typeof config.local !== 'boolean' || typeof config.remote !== 'boolean' ||
+        !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535) throw Error('Invalid settings');
+    if (config.share && (!tokenPattern.test(config.share.token) || (config.share.folder !== vaultRootScope && !safePath(config.share.folder)))) throw Error('Invalid shared access');
+    if (config.remote) deviceAddress(config.url);
+    this.configPath = path;
+    this.config = config;
+    if (!this.closed) this.start();
+  }
+
+  private update(change:(current:Config) => Config, restart=false) {
+    const action = this.chain.then(async () => {
+      if (!this.configPath || this.closed) throw Error('本机配置不可用');
+      const next = change(this.config);
+      await mkdir(dirname(this.configPath),{recursive:true, mode:0o700});
+      await writeAtomicJson(this.configPath, JSON.stringify(next));
+      if (this.closed) return;
+      const localChanged = restart && (this.config.local !== next.local || this.config.port !== next.port || (next.local && !this.server?.listening));
+      const remoteChanged = restart && (this.config.remote !== next.remote || this.config.url !== next.url || this.config.deviceKey !== next.deviceKey || this.config.caPem !== next.caPem);
+      if (localChanged) this.stopLocal();
+      if (remoteChanged) this.stopRemote();
+      this.config = next;
+      if (localChanged || remoteChanged) this.start(localChanged, remoteChanged);
+      if (!remoteChanged && this.socket?.readyState === WebSocket.OPEN) {
+        this.socket.send(JSON.stringify({grants:relayHashes(next)}));
+      }
+      this.notify();
+    });
+    this.chain = action.catch(() => {});
+    return action;
+  }
+
+  configure(options: Options, folder: string, writeFolder = '', pdf = false) {
+    if (!Number.isInteger(options.port) || options.port < 1024 || options.port > 65535) throw Error('端口范围为 1024–65535');
+    if (options.remote || options.url) deviceAddress(options.url);
+    if (options.caPem) {
+      if (options.caPem.length > 16384 || !options.caPem.startsWith('-----BEGIN CERTIFICATE-----')) throw Error('请使用 PEM 格式的公开证书');
+      new X509Certificate(options.caPem);
+    }
+    if (options.remote && !/^[a-f0-9]{64}$/.test(options.deviceKey)) throw Error('设备密钥应为服务器生成的 64 位十六进制字符串');
+    if ((options.local || options.remote || (folder && folder !== this.config.share?.folder)) &&
+        folder !== vaultRootScope && (!safePath(folder) || inside(folder, this.app.vault.configDir) || !this.app.vault.getFolderByPath(folder))) {
+      throw Error('请选择要共享的文件夹，或用 / 选择整个笔记库');
+    }
+    if (writeFolder && (!validWriteFolder(writeFolder, folder, this.app.vault.configDir) ||
+        (writeFolder !== vaultRootScope && !this.app.vault.getFolderByPath(writeFolder)))) {
+      throw Error('可写范围须在共享文件夹内。整库写入请将两个文件夹都设为 /。');
+    }
+    return this.update(current => {
+      let share = current.share;
+      if (folder && (folder !== share?.folder || writeFolder !== (share?.writeFolder ?? '') || pdf !== !!share?.pdf)) {
+        if (current.grants.length >= 256) throw Error('旧授权已满，请先撤销一项');
+        share = {folder, writeFolder: writeFolder || undefined, pdf, token: share?.token ?? newToken()};
+      }
+      return {...current, ...options, share};
+    }, true);
+  }
+
+  private clientEndpoint(connection: Connection) {
+    const {share, port, url} = this.config;
+    if (!share || !this.config[connection]) throw Error('请先选择共享文件夹，启用并保存连接');
+    let address = new URL('http://127.0.0.1:' + port + '/mcp');
+    if (connection === 'remote') {
+      address = new URL(deviceAddress(url));
+      address.protocol = address.protocol === 'wss:' ? 'https:' : 'http:';
+      address.pathname = '/mcp';
+    }
+    const headers = {Authorization: 'Bearer ' + share.token};
+    return {address, headers};
+  }
+
+  testConnection(connection: Connection, signal: AbortSignal) {
+    if (connection === 'local' && !this.server?.listening) throw Error('本机未监听，请检查端口并保存连接');
+    const {address, headers} = this.clientEndpoint(connection);
+    return probeEndpoint(address, signal, {authorization: headers.Authorization,
+      ca: connection === 'remote' ? this.config.caPem : undefined});
+  }
+
+  clientConfig(connection: Connection, format: ClientFormat) {
+    const {address, headers} = this.clientEndpoint(connection);
+    if (format === 'toml') return [
+      '[mcp_servers.ai-reader]',
+      'url = ' + JSON.stringify(address.href),
+      'http_headers = { Authorization = ' + JSON.stringify(headers.Authorization) + ' }'
+    ].join('\n');
+    return JSON.stringify({mcpServers: {'ai-reader': {type: 'http', url: address.href, headers}}}, null, 2);
+  }
+
+  rotateToken() {
+    return this.update(config => {
+      if (!config.share) throw Error('请先设置共享文件夹');
+      return {...config, share: {...config.share, token: newToken()}};
+    });
+  }
+  revoke(id:string) { return this.update(c => ({...c,grants:c.grants.filter(g => g.hash !== id)})); }
+
+  private async dispatch(request: Envelope, connection: Connection) {
+    if (!request || typeof request.token !== 'string' || !tokenPattern.test(request.token)) return fail(401,'Invalid agent credential');
+    const credential = hash(request.token);
+    const {share, grants} = this.config;
+    const grant = share && hash(share.token) === credential ? share : grants.find(g => g.hash === credential && safePath(g.folder));
+    if (!grant) return fail(401,'Invalid agent credential');
+    if (typeof request.body !== 'string' || Buffer.byteLength(request.body) > 32768 || typeof request.accept !== 'string') return fail(400,'Invalid request');
+    if (this.active >= 8) return fail(429,'Vault busy');
+    const allowed = () => !this.closed && ('token' in grant ? this.config.share === grant : this.config.grants.includes(grant));
+    this.active++;
+    try {
+      const {serveRequest}: typeof import('./protocol') = require('./protocol');
+      const {SharedNotes}: typeof import('./notes') = require('./notes');
+      const writeFolder = 'token' in grant && validWriteFolder(grant.writeFolder, grant.folder, this.app.vault.configDir)
+        ? grant.writeFolder : undefined;
+      const notes = new SharedNotes(this.app, this.base, grant.folder, allowed, writeFolder, this.editing, 'token' in grant && grant.pdf === true);
+      const result = await serveRequest(request, notes, () => {
+        if (allowed()) { this.lastRead = {agent:'name' in grant ? grant.name : '共享连接', at:new Date()}; this.notify(); }
+      }, event => {
+        this.recentCalls.push({...event, at:new Date().toISOString(), connection});
+        if (this.recentCalls.length > 100) this.recentCalls.shift();
+      });
+      return allowed() ? result : fail(401,'Access revoked');
+    } catch { return fail(500,'MCP request failed'); }
+    finally { this.active--; }
+  }
+
+  private start(local=true, remote=true) {
+    if (local && this.config.local) {
+      this.localState = '正在监听';
+      const port = this.config.port;
+      const server = this.server = createServer({requestTimeout:15000, headersTimeout:10000}, mcpHttp(r => this.dispatch(r,'local'), port));
+      server.on('error', () => { if (this.server === server) { this.localState = '监听失败，请检查端口'; this.notify(); } });
+      server.listen(port,'127.0.0.1', () => { if (this.server === server) { this.localState = '已就绪'; this.notify(); } });
+    }
+    if (remote && this.config.remote) this.connect(1000);
+    this.notify();
+  }
+
+  private connect(delay:number) {
+    this.remoteState = '连接中';
+    let ws:WebSocket;
+    try {
+      const url = deviceAddress(this.config.url);
+      if (this.config.caPem) {
+        const Socket = require('ws');
+        ws = new Socket(url, {ca: this.config.caPem, maxPayload: 262144, perMessageDeflate: false});
+        ws.onerror = () => {}; // The close event drives reconnection.
+      } else {
+        ws = new WebSocket(url);
+      }
+      this.socket = ws;
+    }
+    catch { this.remoteState = '连接失败，请检查中继地址'; this.notify(); return; }
+    let ready = false;
+    const timeout = setTimeout(() => ws.close(), 10000);
+    ws.onopen = () => { if (this.socket === ws) ws.send(JSON.stringify({key:this.config.deviceKey,grants:relayHashes(this.config)})); };
+    ws.onmessage = async e => {
+      if (this.socket !== ws) return;
+      try {
+        if (typeof e.data !== 'string' || e.data.length > 220000) return ws.close();
+        const msg = JSON.parse(e.data);
+        if (msg.ready === true) {
+          clearTimeout(timeout); ready = true; this.remoteState = '已连接'; this.notify(); return;
+        }
+        if (!ready || typeof msg.id !== 'string' || msg.id.length > 80) return ws.close();
+        const result = await this.dispatch(msg.request,'remote');
+        if (this.socket === ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:msg.id,...result}));
+      } catch { ws.close(); }
+    };
+    ws.onclose = event => {
+      clearTimeout(timeout);
+      if (this.socket !== ws) return;
+      this.socket = undefined;
+      this.remoteState = event.code === 1008 ? '设备认证失败或已有设备在线' : '等待重连';
+      this.notify();
+      const next = ready ? 1000 : Math.min(delay * 2, 30000);
+      this.retry = setTimeout(() => this.connect(next), next);
+    };
+    this.notify();
+  }
+  private stopRemote() {
+    clearTimeout(this.retry);
+    const ws = this.socket; this.socket = undefined; ws?.close();
+    this.remoteState = '已关闭';
+  }
+  private stopLocal() {
+    this.server?.close(); this.server?.closeAllConnections?.(); this.server = undefined;
+    this.localState = '已关闭';
+  }
+  close() { this.closed = true; this.stopLocal(); this.stopRemote(); this.listeners.clear(); }
+}

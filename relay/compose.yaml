@@ -1,0 +1,24 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    environment:
+      DEVICE_KEY: ${DEVICE_KEY:?Run install.sh first}
+    read_only: true
+    cap_drop: [ALL]
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Run install.sh first}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+    depends_on: [relay]
+volumes:
+  certificates:
+  caddy_config:

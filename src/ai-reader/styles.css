@@ -105,7 +105,11 @@
 .air-ref-unresolved { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .air-ref:hover { background: var(--mk-ui-background-reverse); color: var(--mk-ui-text-reverse); }
 
-/* apply buttons */
+/* Inline annotation suggestions pair each action with its source passage. */
+.air-annotation { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; vertical-align: middle; }
+.air-annotation > button { flex-shrink: 0; }
+.air-annotation-excerpt { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 32ch; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+
 .air-apply { display: inline-block; margin: 2px 3px; padding: 1px 9px; font-size: 11px; line-height: 17px; border-radius: 4px; border: 1px solid var(--mk-ui-border); color: var(--air-accent); background: transparent; cursor: pointer; text-decoration: none; vertical-align: middle; white-space: nowrap; }
 .air-apply:hover { background: var(--mk-ui-background-reverse); color: var(--mk-ui-text-reverse); border-style: solid; }
 .air-apply-done { border: 1px solid var(--mk-ui-text-primary); background: var(--mk-ui-background-selected); color: var(--mk-ui-text-primary); }
@@ -151,7 +155,7 @@ button.air-apply-del:hover { color: var(--text-normal); background: var(--backgr
 .air-agent-legenditem { font-size: 11.5px; padding-bottom: 1px; }
 
 /* citation hover preview */
-.air-preview { position: absolute; z-index: 30; max-width: min(300px, calc(100% - 8px)); max-height: 180px; overflow: auto; padding: 8px 10px; font-size: 11.5px; line-height: 1.5; background: var(--air-surface); border: 1px solid var(--air-border); border-radius: 8px; box-shadow: var(--mk-shadow-menu); pointer-events: none; color: var(--text-normal); }
+.air-preview { white-space: pre-line; position: absolute; z-index: 30; max-width: min(300px, calc(100% - 8px)); max-height: 180px; overflow: auto; padding: 8px 10px; font-size: 11.5px; line-height: 1.5; background: var(--air-surface); border: 1px solid var(--air-border); border-radius: 8px; box-shadow: var(--mk-shadow-menu); pointer-events: none; color: var(--text-normal); }
 
 /* rich markdown */
 .air-rich > :first-child { margin-top: 0; }
@@ -259,7 +263,6 @@ img.air-twemoji { display: inline-block; width: 1em; height: 1em; vertical-align
 
 .air-color-choice { display: flex; align-items: center; gap: 12px; }
 .air-color-swatch { display: inline-block; width: 24px; height: 10px; border-radius: 2px 5px 2px 2px; box-shadow: inset 0 0 0 1px var(--mk-ui-border); }
-.air-reader-confirm .modal-title { font: 600 22px/1.4 var(--mk-ui-heading-font); }
 .air-settings :is(input, select, button):focus-visible, .air-color-choice:focus-visible { outline-color: var(--mk-ui-text-primary); }
 
 .air-callout-choice { display: flex; align-items: center; gap: 8px; }
@@ -271,14 +274,13 @@ img.air-twemoji { display: inline-block; width: 1em; height: 1em; vertical-align
 /* Native command and history pickers share row spacing and keyboard selection. */
 .air-tool-row, .air-history-row { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 3px 2px; }
 .air-tool-icon, .air-history-glyph {
-  display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 8px;
-  background: color-mix(in srgb,var(--interactive-accent) 10%,var(--background-primary)); color: var(--text-muted);
+  display: grid; place-items: center; width: 21px; height: 25px; flex: none; color: var(--text-muted);
 }
 .air-tool-icon svg, .air-history-glyph svg { width: 16px; height: 16px; }
 .air-tool-name, .air-history-name { font-weight: 550; }
 .air-tool-row small, .air-history-date { margin-inline-start: auto; min-width: 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .air-tool-row small { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-.air-tool-name { flex: none; }
+.air-tool-name { min-width: 0; overflow-wrap: anywhere; }
 .air-history-lines { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .air-history-lines > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .air-history-source { font-size: var(--font-ui-smaller); color: var(--text-muted); }

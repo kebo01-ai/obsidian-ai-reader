@@ -1,6 +1,6 @@
 {
   "name": "ai-reader",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Unified Obsidian workspace and AI reading plugin",
   "main": "main.js",
   "scripts": {
@@ -73,6 +73,7 @@
     "@dnd-kit/sortable": "^7.0.1",
     "@lezer/common": "^1.0.1",
     "@lezer/highlight": "^1.2.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@simonwep/pickr": "https://codeload.github.com/nothingislost/pickr/tar.gz/a17739f7aa1871b44da778cbb79ae76dae77d839",
     "@tanstack/react-table": "^8.7.4",
     "@tanstack/react-virtual": "^3.0.0-alpha.0",
@@ -121,6 +122,8 @@
     "sortablejs": "1.15.6",
     "sql.js": "1.8.0",
     "use-long-press": "^3.2.0",
-    "vaul": "github:make-md/vaul"
+    "vaul": "github:make-md/vaul",
+    "ws": "8.23.1",
+    "zod": "4.6.7"
   }
 }

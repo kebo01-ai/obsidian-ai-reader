@@ -4,7 +4,7 @@
 import { AIReaderSettings, ApiFormat, ChatMessage, ToolCall } from "./types";
 import { httpText, httpStreamLines } from "./net";
 
-export interface UsageMeta { inTok?: number; outTok?: number; ctxChars?: number; }
+export interface UsageMeta { inTok?: number; outTok?: number; ctxChars?: number; finishReason?: string; }
 export interface StreamResult { text: string; calls: ToolCall[]; }
 
 export class LLM {
@@ -44,8 +44,10 @@ export class LLM {
   private temp(): number { const t = parseFloat(this.s().temperature); return isNaN(t) ? 0.3 : t; }
   private maxTok(): number { const m = parseInt(String(this.s().maxTokens), 10); return isNaN(m) || m <= 0 ? 0 : m; }
 
-  bodyFor(fmt: ApiFormat, messages: ChatMessage[], stream: boolean): string {
-    const model = this.s().model, temp = this.temp(), maxTok = this.maxTok();
+  bodyFor(fmt: ApiFormat, messages: ChatMessage[], stream: boolean, tokenLimit?: number): string {
+    const model = this.s().model, temp = this.temp();
+    const configured = this.maxTok();
+    const maxTok = tokenLimit ? Math.min(configured || tokenLimit, tokenLimit) : configured;
     if (fmt === "responses") {
       const body: any = { model, input: messages, temperature: temp, stream: !!stream };
       if (maxTok) body.max_output_tokens = maxTok;
@@ -190,18 +192,20 @@ export class LLM {
     return content;
   }
 
-  async callLLMStream(messages: ChatMessage[], onDelta: (d: string) => void, shouldStop?: () => boolean, meta?: UsageMeta, signal?: AbortSignal): Promise<string> {
+  async callLLMStream(messages: ChatMessage[], onDelta: (d: string) => void, shouldStop?: () => boolean, meta?: UsageMeta, signal?: AbortSignal, tokenLimit?: number): Promise<string> {
     meta = meta || {};
     const fmt = this.fmt();
     let full = "";
     const stop = shouldStop || (() => false);
-    await httpStreamLines(this.endpointFor(fmt), this.headersFor(fmt), this.bodyFor(fmt, messages, true), (line) => {
+    await httpStreamLines(this.endpointFor(fmt), this.headersFor(fmt), this.bodyFor(fmt, messages, true, tokenLimit), (line) => {
       const l = line.trim();
       if (!l || !l.startsWith("data:")) return;
       const payload = l.slice(5).trim();
       if (payload === "[DONE]") return;
       let j: any; try { j = JSON.parse(payload); } catch (e) { return; }
       if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+      const reason = j.choices?.[0]?.finish_reason ?? j.delta?.stop_reason ?? j.response?.incomplete_details?.reason;
+      if (reason) meta!.finishReason = ["max_tokens", "max_output_tokens"].includes(reason) ? "length" : reason;
       this.captureUsage(meta!, j);
       const d = this.streamDelta(fmt, j);
       if (d) { full += d; onDelta(d); }

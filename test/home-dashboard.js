@@ -3,9 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 
-module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin, localEndpoint, probeMcp, registerHomeDashboard, parseHomeWidget, serializeHomeWidget, prepareHomeWidgetEdit, PulseIndex, dayNumber, recentAtlasEntries, TFile}) => {
+module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin, localEndpoint, probeMcp, probeEndpoint, registerHomeDashboard, parseHomeWidget, serializeHomeWidget, prepareHomeWidgetEdit, PulseIndex, dayNumber, recentAtlasEntries, TFile}) => {
   const note = fs.readFileSync(path.join(__dirname,"../templates/research-home.md"),"utf8");
   runHomePreviewChecks(note);
+  assert.equal((note.match(/^`{3}ai-reader-home\npulse\n`{3}$/gm) || []).length, 1);
   assert.equal(parseHomeWidget("studio\n旧的格言").options.subtitle, "旧的格言");
   const opts = {title: "项目 A: 研究", folder: "Research", atlas: false, pulse: false};
   assert.deepEqual(parseHomeWidget(serializeHomeWidget("studio",opts)), {kind:"studio", options:opts});
@@ -25,13 +26,16 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
   assert.throws(() => last("# A\n" + fence.replace("pulse", "atlas") + "\n" + fence, "pins"));
   assert.equal(editFirst(paired + "\nAfter", "pins"), paired.replace("pulse", "pins") + "\nAfter");
   const now = Date.now(), index = new PulseIndex();
-  const files = ["Lab/Nested/A.md","Lab2/B.md"].map(path => Object.assign(new TFile(),{path, extension:"md",basename:path,stat:{mtime:now}}));
+  const files = ["Lab/Nested/notes@MiniMax-M4.md","Lab2/B.md"].map(path => {
+    const name = path.split("/").pop();
+    return Object.assign(new TFile(), {path, name, basename: name.slice(0, -3), extension: "md", stat: {mtime: now}});
+  });
   files.forEach(file => index.updateNote(file));
   index.setConversations(files.map((f,i) => ({id:String(i),updated:now+i,path:f.path})),"1");
   const day = dayNumber(new Date(now)), stats=index.calendar(day,90,"Lab");
   assert.deepEqual([stats.notes,stats.chats,index.resumeFor("Lab").id],[1,1,"0"]);
-  const atlasApp={workspace:{getActiveFile:()=>files[1],getLastOpenFiles:()=>files.map(f=>f.path)},vault:{getAbstractFileByPath:path=>files.find(f=>f.path===path)},metadataCache:{getFileCache:()=>null}};
-  assert.deepEqual(recentAtlasEntries(atlasApp, {}, "Lab").map(e=>e.path),[files[0].path]);
+  const atlasApp={workspace:{getActiveFile:()=>files[1],getLastOpenFiles:()=>files.map(f=>f.path)},vault:{getAbstractFileByPath:path=>files.find(f=>f.path===path)},metadataCache:{getFileCache:()=>({frontmatter:{title:"MiniMax-M4: Scaling Model Intelligence"}})}};
+  assert.deepEqual(recentAtlasEntries(atlasApp, {}, "Lab").map(e=>[e.path,e.label]),[[files[0].path,"notes@MiniMax-M4.md"]]);
   const {pins, original} = readPins(note);
   assert.equal(pins.length,3);
   const replacement = [pins[2], validatePin("A [B] _(C)", "https://example.org/wiki/A_(B)")];
@@ -46,13 +50,21 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
   }
   assert.equal(localEndpoint("http://[::1]:3333/mcp").hostname,"[::1]");
 
-  const seen=[];
+  const seen=[], probeConnections=[];
   const result={jsonrpc:"2.0",id:1,result:{protocolVersion:"2025-11-25",capabilities:{},
     serverInfo:{name:"fixture",version:"1"}}};
   const server=http.createServer(async(req,res)=>{
     let text="";for await(const part of req)text+=part;
     const body=text?JSON.parse(text):{};
     seen.push([req.method,body.method,req.headers["mcp-session-id"]]);
+    if(req.url==="/owned"){
+      probeConnections.push(req.socket);
+      if(body.method==="notifications/initialized"){res.writeHead(202).end();return;}
+      const reply=body.method==="initialize"
+        ? {...result,result:{...result.result,serverInfo:{name:"ai-reader",version:"1"}}}
+        : {jsonrpc:"2.0",id:2,result:{tools:[{name:"read_note"}]}};
+      res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(reply));return;
+    }
     if(req.method==="DELETE"||body.method==="notifications/initialized"){res.writeHead(202).end();return;}
     if(req.url==="/auth"){res.writeHead(401).end();return;}
     if(req.url==="/other"){res.writeHead(200,{"content-type":"text/html"}).end("ok");return;}
@@ -66,6 +78,10 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   try {
     const base="http://127.0.0.1:"+server.address().port;
+    const owned=await probeEndpoint(new URL(base+"/owned"),new AbortController().signal,{authorization:"Bearer fixture"});
+    assert.equal(owned.state,"ready");
+    assert.equal(probeConnections.length,3);
+    if(http.globalAgent.options.keepAlive) assert.equal(new Set(probeConnections).size,1,"handshake and discovery reuse the same connection");
     for(const route of ["/json","/events"]){
       seen.length=0;
       assert.equal((await probeMcp(base+route,new AbortController().signal)).state,"ready");
@@ -79,7 +95,7 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
 
   let processor, child;
   const file=Object.assign(new TFile(), {path:"Home.md"});
-  registerHomeDashboard({app:{vault:{getAbstractFileByPath:()=>file}},registerMarkdownCodeBlockProcessor(lang,fn){
+  registerHomeDashboard({manifest:{id:"ai-reader"},app:{vault:{getAbstractFileByPath:()=>file}},registerMarkdownCodeBlockProcessor(lang,fn){
     assert.equal(lang,"ai-reader-home");processor=fn;
   }});
   processor("",{}, {sourcePath:file.path,addChild:c=>child=c});
@@ -95,7 +111,48 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
     return el;
   }
   Object.assign(HTMLElement.prototype, {createEl: create, empty() { this.replaceChildren(); },
+    addClass(name) { this.classList.add(name); },
     createDiv(o) { return create.call(this, "div", o); }, createSpan(o) { return create.call(this, "span", o); }});
+  for (const embedded of [undefined, false, true]) {
+    const root = document.createElement("div");
+    const source = serializeHomeWidget("studio", {atlas:false, pulse:embedded});
+    processor(source, root, {sourcePath:file.path, addChild(studio) {
+      studio.addChild = () => {};
+      studio.onload();
+    }});
+    assert.equal(root.querySelectorAll(".air-studio-activity").length, embedded ? 1 : 0);
+  }
+  // Read-only Dashboard behind a reverse proxy; hardware and scheduler capacities diverge.
+  const rows = [4,8,256,176,8,176].map((cpu,i) => ({
+    hostname:'node'+i+'.example.test', ip:'10.0.0.'+i, cpus:[cpu,2],
+    gpus:Array(i === 3 || i === 5 ? 8 : 0).fill({}),
+    raylet:{state:'ALIVE',isHeadNode:i===0, resourcesTotal:{CPU:i===0 ? 4 : 8}},
+  }));
+  const requests = [];
+  const dashboard = http.createServer((req,res) => {
+    requests.push([req.method,req.url]);
+    res.end(JSON.stringify({result:true,data:{summary:[...rows,{raylet:{state:'DEAD'}}]}}));
+  });
+  await new Promise(resolve=>dashboard.listen(0,'127.0.0.1',resolve));
+  try {
+    const root = document.createElement('div');
+    HTMLElement.prototype.setText = function(text) { this.textContent = text; };
+    processor('ray\ndashboard: http://127.0.0.1:'+dashboard.address().port+'/ray/',root,{sourcePath:file.path,addChild:x=>x.onload()});
+    assert.deepEqual(requests,[]);
+    const refresh = root.querySelector('button[aria-label="刷新节点"]');
+    await refresh.onclick();
+    assert.deepEqual(requests,[['GET','/ray/nodes?view=summary']]);
+    const metricRows = () => [...root.querySelectorAll('.air-ray-metric')].map(group => ['dt','dd span','dd small'].map(selector => group.querySelector(selector).textContent));
+    assert.deepEqual(metricRows(), [['逻辑 CPU','628','Ray 调度配额 44'],['可见 GPU','16','Ray 调度配额 0']]);
+    assert.equal(root.querySelector('.air-ray-node-count').textContent,'6');
+    const details = root.querySelector('details');
+    details.open = true; details.ontoggle();
+    assert.equal(details.querySelectorAll('tbody tr').length,6);
+    assert.equal(details.querySelector('.air-ray-node-name').title,'node0.example.test');
+    assert.equal(details.querySelectorAll('thead th').length,3);
+    delete rows[1].gpus; await refresh.onclick();
+    assert.equal(metricRows()[1][1],'未完整上报');
+  } finally {dashboard.closeAllConnections(); await new Promise(r=>dashboard.close(r));}
   const shortcuts = document.createElement("div");
   const many = Array.from({length: 7}, (_,i) => validatePin("Site "+i, "https://example.org/"+i));
   const saved = updatePins(note, original, many);

@@ -53,12 +53,14 @@ export class WorkbenchSettings extends PluginSettingTab {
     this.releasePage();
     this.shell = root;
     root.empty();
-    const bar = root.createEl("nav", {cls: "air-settings-nav", attr: {"aria-label": "工作台设置"}});
+    const panel = root.createDiv("air-preferences");
+    panel.createEl("h2", {cls: "air-preferences-title", text: this.host.manifest.name});
+    const bar = panel.createEl("nav", {cls: "air-settings-nav", attr: {"aria-label": "工作台设置"}});
     this.renderNav(bar);
     const page = this.pages[this.current];
     if (!page) return;
     this.shown = page;
-    page.containerEl = root.createDiv("air-settings-body");
+    page.containerEl = panel.createDiv("air-settings-body");
     page.display();
   }
 

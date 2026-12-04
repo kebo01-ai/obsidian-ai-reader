@@ -26,9 +26,14 @@ export class ConversationPicker extends SuggestModal<Conversation> {
   }
 
   getSuggestions(query: string) {
-    const terms = query.trim().toLowerCase().split(/\s+/);
-    return this.items.filter(item => (!this.currentOnly || item.path === this.path) &&
-      terms.every(term => (item.title + " " + item.path).toLowerCase().includes(term)));
+    const normalized = query.trim().toLowerCase();
+    const items = this.currentOnly ? this.items.filter(item => item.path === this.path) : this.items;
+    if (!normalized) return items;
+    const terms = normalized.split(/\s+/);
+    return items.filter(item => {
+      const text = (item.title + " " + item.path).toLowerCase();
+      return terms.every(term => text.includes(term));
+    });
   }
 
   renderSuggestion(item: Conversation, el: HTMLElement) {

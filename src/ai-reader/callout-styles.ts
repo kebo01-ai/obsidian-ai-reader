@@ -16,6 +16,7 @@ class CalloutStyleModal extends Modal {
     super(app);
   }
   onOpen() {
+    this.modalEl.addClass("air-dialog");
     this.titleEl.setText("管理提示块样式");
     let id: HTMLInputElement, icon: HTMLInputElement, color: ColorComponent;
     const existing = this.prefs.calloutStyles || [];

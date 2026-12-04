@@ -1,3 +1,4 @@
+import { folderSuggestions } from "./folder-suggestions";
 import { App, MarkdownPostProcessorContext, Modal, Notice, setIcon, TFile } from "obsidian";
 import {
   HomeWidgetKind, HomeWidgetOptions, homeWidgetTitles, normalizeWidgetFolder, serializeHomeWidget,
@@ -80,7 +81,6 @@ export function prepareHomeWidgetEdit(note: string, source: string, section?: Se
   };
 }
 
-let folderListId = 0;
 
 class WidgetEditor extends Modal {
   constructor(app: App, private file: TFile, private kind: HomeWidgetKind, private options: HomeWidgetOptions,
@@ -88,6 +88,7 @@ class WidgetEditor extends Modal {
 
   onOpen() {
     const {kind, options} = this;
+    this.modalEl.addClass("air-dialog");
     this.titleEl.setText("编辑" + homeWidgetTitles[kind]);
     const form = this.contentEl.createEl("form", {cls: "air-widget-form"});
     const field = (name: string, value: string, placeholder: string) => {
@@ -100,22 +101,7 @@ class WidgetEditor extends Modal {
     const title = field("标题", options.title ?? "", homeWidgetTitles[kind]);
     const subtitle = kind === "studio" ? field("副标题", options.subtitle ?? "", "可留空") : undefined;
     const folder = field("数据源文件夹", options.folder ?? "", "全部文件夹");
-    const datalist = form.createEl("datalist");
-    datalist.id = "air-widget-folders-" + ++folderListId;
-    folder.setAttribute("list", datalist.id);
-    let paths: string[];
-    const suggest = () => {
-      paths ??= (this.app.vault.getAllFolders?.(false) ??
-        this.app.vault.getAllLoadedFiles().filter(f => f.parent && "children" in f)).map(f => f.path);
-      const query = folder.value.trim().toLowerCase();
-      datalist.replaceChildren();
-      for (const path of paths) {
-        if (path.toLowerCase().includes(query)) datalist.createEl("option", {value: path});
-        if (datalist.childElementCount >= 32) break;
-      }
-    };
-    folder.onfocus = suggest;
-    folder.oninput = suggest;
+    folderSuggestions(this.app.vault)(folder);
 
     const toggle = (label: string, enabled: boolean) => {
       const row = form.createEl("label", {cls: "air-widget-toggle"});
@@ -125,7 +111,7 @@ class WidgetEditor extends Modal {
       return input;
     };
     const atlas = kind === "studio" ? toggle("显示最近打开", options.atlas !== false) : undefined;
-    const pulse = kind === "studio" ? toggle("显示知识脉冲", options.pulse !== false) : undefined;
+    const pulse = kind === "studio" ? toggle("在工作台内嵌入知识脉冲", options.pulse === true) : undefined;
     const status = form.createDiv({cls: "air-widget-error", attr: {role: "alert"}});
     const actions = form.createDiv("modal-button-container");
     actions.createEl("button", {text: "取消", attr: {type: "button"}}).onclick = () => this.close();
@@ -139,7 +125,7 @@ class WidgetEditor extends Modal {
         if (kind === "studio") {
           next.subtitle = subtitle.value.trim() || undefined;
           next.atlas = atlas.checked ? undefined : false;
-          next.pulse = pulse.checked ? undefined : false;
+          next.pulse = pulse.checked || undefined;
         }
         const body = serializeHomeWidget(kind, next);
         if (body !== serializeHomeWidget(kind, options)) {

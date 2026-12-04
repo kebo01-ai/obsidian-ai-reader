@@ -42,9 +42,7 @@ export function recentAtlasEntries(app: App, home: TFile, folder?: string): Atla
     if (!path || !homeWidgetIncludesPath(path, folder)) continue;
     const file = app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || file === home || !["md", "pdf", "canvas"].includes(file.extension)) continue;
-    const title = app.metadataCache.getFileCache(file)?.frontmatter?.title;
-    const label = typeof title === "string" && title.trim() ? title.trim() : file.basename.replace(/^notes@/, "");
-    result.push({file, path, label});
+    result.push({file, path, label: file.name});
     if (result.length === 3) break;
   }
   return result;
@@ -70,9 +68,6 @@ export function mountReadingAtlas(host: HTMLElement, app: App, home: TFile, owne
   owner.registerEvent(app.workspace.on("file-open", schedule));
   owner.registerEvent(app.vault.on("rename", schedule));
   owner.registerEvent(app.vault.on("delete", schedule));
-  owner.registerEvent(app.metadataCache.on("changed", file => {
-    if (previous.some(entry => entry.file === file)) schedule();
-  }));
   owner.register(() => win.cancelAnimationFrame(frame));
 }
 

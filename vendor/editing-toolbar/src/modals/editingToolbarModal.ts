@@ -655,8 +655,8 @@ async function executeAIToolbarAction(
     return plugin.aiManager.openCustomRewrite(editor);
   }
 
-  if ((await plugin.aiManager.getToolbarRouteState()) === "unavailable") {
-    new Notice(await plugin.aiManager.getProviderRouteStatusText());
+  if (!plugin.aiManager.hasModel()) {
+    new Notice(plugin.aiManager.modelSetupHint());
     return false;
   }
 
@@ -1618,9 +1618,6 @@ export function editingToolbarPopover(
 
             const openAIMenu = async (evt: MouseEvent) => {
               ignorePrimaryActionUntil = Date.now() + 240;
-              // 菜单立即弹出：登录状态改为点击菜单项时动态检查；此处仅后台预热 token 刷新
-              // （此前 await 路由状态会走网络，PKMer 服务慢时菜单弹不出来，表现为点击无反应）
-              void plugin.aiManager.getToolbarRouteState().catch(() => {});
               const editor = plugin.commandsManager.getActiveEditor();
               const isCanvasScene = app.workspace.getActiveViewOfType(ItemView)?.getViewType() === "canvas";
               const completionHotkey = getHotkey(app, "editing-toolbar:ai-inline-completion", false);
@@ -1645,8 +1642,8 @@ export function editingToolbarPopover(
                     options.commandIdForLabel === "editing-toolbar:ai-rewrite-custom" ||
                     options.commandIdForLabel === "editing-toolbar:ai-canvas-global-prompt" ||
                     options.commandIdForLabel === "editing-toolbar:ai-canvas-expand";
-                  if (!opensPanel && (await plugin.aiManager.getToolbarRouteState()) === "unavailable") {
-                    new Notice(await plugin.aiManager.getProviderRouteStatusText());
+                  if (!opensPanel && !plugin.aiManager.hasModel()) {
+                    new Notice(plugin.aiManager.modelSetupHint());
                     return;
                   }
 
@@ -1697,8 +1694,8 @@ export function editingToolbarPopover(
                         .setTitle(t(action.title))
                         .setIcon(action.icon)
                         .onClick(async () => {
-                          if ((await plugin.aiManager.getToolbarRouteState()) === "unavailable") {
-                            new Notice(await plugin.aiManager.getProviderRouteStatusText());
+                          if (!plugin.aiManager.hasModel()) {
+                            new Notice(plugin.aiManager.modelSetupHint());
                             return;
                           }
 

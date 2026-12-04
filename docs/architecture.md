@@ -1,4 +1,4 @@
-# AI 工作台的架构与性能
+# AI-Reader 的架构与性能
 
 **Make.md 已经合入工作台源码，并构成插件宿主。** Obsidian 按 manifest 中的 ID `ai-reader` 加载 `main.js`，其默认导出是从 Make.md 演化来的 `MakeMDPlugin`。这个类直接创建工作区引擎、注册首页，再通过 `new AIReaderPlugin(this)` 挂载文档对话与编辑命令。Editing Toolbar 单独作为子组件托管。主题 Reading Atlas由 Obsidian 的外观系统加载。[插件清单](../manifest.json) · [宿主入口](../src/main.ts) · [构建入口](../esbuild.config.mjs) · [独立主题](../themes/Reading%20Atlas)
 

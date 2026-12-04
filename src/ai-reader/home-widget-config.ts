@@ -52,7 +52,7 @@ export function serializeHomeWidget(kind: HomeWidgetKind, options: HomeWidgetOpt
     if (kind !== "studio" && key !== "title" && key !== "folder") continue;
     const value = options[key];
     if (typeof value === "boolean") {
-      if (!value) lines.push(key + ": false");
+      lines.push(key + ": " + value);
     } else if (value?.trim()) {
       if (/[\r\n]/.test(value)) throw new Error("小组件字段请写在一行内");
       lines.push(key + ": " + (key === "folder" ? normalizeWidgetFolder(value) : value.trim()));

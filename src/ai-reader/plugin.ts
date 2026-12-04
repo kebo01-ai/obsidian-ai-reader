@@ -1,6 +1,6 @@
 import { ChatHistoryCache } from "./chat-history-cache";
 import { ConversationPicker } from "./conversation-picker";
-import { App, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from "obsidian";
+import { App, type FileView, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import { AIReaderSettings, DEFAULT_SETTINGS } from "../types";
 import { LLM } from "../llm";
 import { Annotator } from "../annotate";
@@ -24,6 +24,7 @@ import type { EditorPreferences } from "./editor-preferences";
 
 export interface AIReaderHost extends Plugin {
   openReaderSettings(): void;
+  openMcpSettings(): void;
   loadEditorPreferences(): Promise<EditorPreferences>;
   saveEditorPreferences(prefs: EditorPreferences): Promise<void>;
   loadAIReaderData: () => Promise<Partial<AIReaderSettings>>;
@@ -81,13 +82,17 @@ export default class AIReaderPlugin {
     this.host.registerEvent(this.app.vault.on("modify", file => {
       if (file instanceof TFile && file.extension === "md") this.markdownBlocks.invalidate(file);
     }));
-    this.host.addRibbonIcon("bot", "AI 对话", () => this.activateView());
+    const openPanel = () => {
+      const file = this.app.workspace.getActiveFile();
+      return this.activateView(file?.extension.toLowerCase() === "pdf" ? file : undefined);
+    };
+    this.host.addRibbonIcon("bot", "AI 对话", openPanel);
 
-    this.host.addCommand({ id: "open-panel", name: "打开 AI 对话面板", callback: () => this.activateView() });
+    this.host.addCommand({ id: "open-panel", name: "打开 AI 对话面板", callback: openPanel });
     const documentCommand = (id: string, name: string, run?: (view: AIReaderView) => void) => {
       this.host.addCommand({id, name, checkCallback: checking => {
         const file = this.app.workspace.getActiveFile();
-        if (!file || !["md", "pdf"].includes(file.extension)) return false;
+        if (!file || !["md", "pdf"].includes(file.extension.toLowerCase())) return false;
         if (!checking) void this.activateView(file).then(view => {
           if (view?.activePath() === file.path) run?.(view);
         });
@@ -98,10 +103,25 @@ export default class AIReaderPlugin {
     documentCommand("summarize", "总结当前文档", view => view.send("请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", {broad: true}));
     documentCommand("agent-annotate", "阅读并标注文档", view => view.agentAnnotate());
     this.host.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (file instanceof TFile && ["md","pdf"].includes(file.extension)) {
+      if (file instanceof TFile && ["md","pdf"].includes(file.extension.toLowerCase())) {
         menu.addItem(i => i.setTitle("问这篇文档").setIcon("bot").onClick(() => this.activateView(file)));
       }
     }));
+
+    const addPdfAction = (leaf: WorkspaceLeaf | null) => {
+      const view = leaf?.view as FileView;
+      if (view?.getViewType() !== "pdf" || !view.file || typeof view.addAction !== "function" ||
+          view.containerEl.querySelector(".air-ask-pdf")) return;
+      const button = view.addAction("message-square", "问这份 PDF", () => this.activateView(view.file));
+      button.addClass("air-ask-pdf");
+    };
+    const workspace = this.app.workspace;
+    this.host.registerEvent(workspace.on("active-leaf-change", addPdfAction));
+    this.host.registerEvent(workspace.on("file-open", () => addPdfAction(workspace.activeLeaf)));
+    workspace.onLayoutReady(() => {
+      if (!this.disposed) workspace.getLeavesOfType("pdf").forEach(addPdfAction);
+    });
+    this.host.register(() => workspace.getLeavesOfType("pdf").forEach(leaf => leaf.view.containerEl.querySelector(".air-ask-pdf")?.remove()));
 
     registerEditorTools(this.host);
     registerCallouts(this.host, this.editorPreferences);

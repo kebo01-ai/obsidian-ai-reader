@@ -8,7 +8,7 @@ import { homeWidgetTitles, type HomeWidgetOptions } from "./home-widget-config";
 
 export class HomeStudio extends MarkdownRenderChild {
   constructor(root: HTMLElement, private app: App, private home: TFile, private options: HomeWidgetOptions,
-    private pulse: HomePulseSource, private getReader: () => AIReaderPlugin | undefined,
+    private pulse: HomePulseSource | undefined, private getReader: () => AIReaderPlugin | undefined,
     private openDocument: (file: TFile) => void, private openTools: () => void,
     private edit: (parent: HTMLElement) => void) { super(root); }
 
@@ -37,7 +37,7 @@ export class HomeStudio extends MarkdownRenderChild {
     if (this.options.atlas !== false) {
       mountReadingAtlas(header.createDiv("air-studio-atlas"), this.app, this.home, this, scope);
     } else header.addClass("air-studio-header-text");
-    if (this.options.pulse !== false) {
+    if (this.pulse) {
       this.addChild(new HomeActivity(panel.createDiv("air-studio-activity"), this.app, this.pulse, this.getReader, scope));
     }
   }

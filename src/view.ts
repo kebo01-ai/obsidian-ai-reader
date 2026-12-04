@@ -9,7 +9,7 @@ import { watchComposerLayout } from "./ai-reader/composer-layout";
 import { AnnotationRun, AppliedAnnotation, Block, ChatMessage, CitationEvidence } from "./types";
 import { buildSections, figKind, locLabel, hasLoc, indexBlocks, parseMarkdownBlocks } from "./source";
 import { buildContextBounded, buildRetrievedContext } from "./retrieval";
-import { renderAssistant } from "./render";
+import { AnnotationSuggestion, renderAssistant } from "./render";
 import { toolSchemas, execTool, ToolCtx, ToolBlockSpec } from "./agent";
 import { annotationTextRange, ApplyItem, CATEGORY_LABELS, colorForCategory } from "./annotate";
 import type { PdfSource } from "./pdf-annotate";
@@ -31,7 +31,7 @@ const PRESETS = [
   { label: "方法", q: "它用了什么方法？简要说明。", broad: false },
   { label: "主要结论", q: "主要结论或实验结果是什么？", broad: false },
   { label: "局限", q: "有哪些局限或未来工作？", broad: false },
-  { label: "自动高亮", q: "从全文挑选 6-10 个最关键的句子，对每一句用 [[hl:<id>]] 标出；可附 [[note:<id>|一句话理由]]。逐条给出指令并简要说明理由。", broad: true, autoApply: true },
+  { label: "自动高亮", q: "从全文挑选 6-10 个最关键的句子，每句只给一个指令：划线用 [[hl:<id>]]，需要写理由时用 [[note:<id>|一句话理由]]。逐条给出指令并简要说明理由。", broad: true, autoApply: true },
   { label: "总结我的高亮", q: "请总结我在这篇文档里高亮和批注的内容，并说明它们之间的联系与整体脉络。", broad: false, annos: true },
   { label: "基于我的批注", q: "基于我在笔记里的高亮和批注回答：它们共同说明了什么？我可能在关注哪些问题？有没有遗漏的要点？", broad: false, annos: true },
 ];
@@ -158,7 +158,7 @@ export class AIReaderView extends ItemView {
     this.newButton = header.createEl("button", {cls: "air-icon"});
     this.iconButton(this.newButton, "plus", "新对话");
     this.newButton.onclick = () => {
-      const file = this.source?.file ?? this.resolveActiveLeaf()?.file;
+      const file = this.readingFile() ?? this.source?.file;
       if (file) void this.askDocument(file, true);
     };
 
@@ -331,7 +331,7 @@ export class AIReaderView extends ItemView {
     this.sendEl.disabled = this.streaming ? this.cancel : !this.source || this.historyFailed || !!this.restoring || !this.inputEl.value.trim();
     this.presetsEl.disabled = this.historyFailed || !this.source || this.streaming || !!this.restoring;
     this.modelPillEl.disabled = this.deepEl.disabled = this.streaming;
-    this.newButton.disabled = this.streaming || (!this.source && !this.resolveActiveLeaf());
+    this.newButton.disabled = this.streaming || (!this.source && !this.readingFile());
     this.contentEl.toggleClass("air-working", this.streaming);
     this.inputEl.disabled = !this.source || this.historyFailed;
   }
@@ -359,23 +359,13 @@ export class AIReaderView extends ItemView {
   }
 
   // ----------------------------------------------------------- active source
-  private resolveActiveLeaf(): { kind: "md" | "pdf"; file: TFile } | null {
-    // Prefer the most recent markdown/pdf leaf in the main area.
-    const mdView = this.app.workspace.getActiveViewOfType(MarkdownView);
-    if (mdView && mdView.file) return { kind: "md", file: mdView.file };
-    const active = this.app.workspace.getMostRecentLeaf();
-    const v: any = active && active.view;
-    if (v && isPdfView(v) && v.file) return { kind: "pdf", file: v.file };
-    if (v instanceof MarkdownView && v.file) return {kind: "md", file: v.file};
-    // When focus is in the sidebar, keep the previous source if it is still open.
-    let found: any = null;
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      const lv: any = leaf.view;
-      if (found && lv.file?.path !== this.source?.path) return;
-      if (lv instanceof MarkdownView && lv.file) found = { kind: "md", file: lv.file };
-      else if (lv && isPdfView(lv) && lv.file) found = { kind: "pdf", file: lv.file };
-    });
-    return found;
+  private readingFile(): TFile | null {
+    // A sidebar click can take focus; the workspace keeps the last active document pane.
+    const workspace = this.app.workspace;
+    const view = workspace.getMostRecentLeaf(this.leaf?.getContainer?.())?.view;
+    if (view instanceof MarkdownView || isPdfView(view)) return (view as MarkdownView).file;
+    const file = workspace.getActiveFile();
+    return file && ["md", "pdf"].includes(file.extension.toLowerCase()) ? file : null;
   }
 
   async refresh(preferredFile?: TFile) {
@@ -392,7 +382,7 @@ export class AIReaderView extends ItemView {
       await store.ready();
       if (epoch !== this.selection || this.closed) return;
       const item = store.items.get(store.lastId) ?? store.recent()[0];
-      const file = preferredFile && ["md","pdf"].includes(preferredFile.extension) ? preferredFile : this.resolveActiveLeaf()?.file;
+      const file = preferredFile && ["md","pdf"].includes(preferredFile.extension.toLowerCase()) ? preferredFile : this.readingFile();
       if (item) await this.showSession(item);
       else if (file) await this.askDocument(file);
       else { this.emptyChat(); this.updateSourceHeader(null); this.updateSendButton(); }
@@ -406,10 +396,10 @@ export class AIReaderView extends ItemView {
   }
 
   async askDocument(file: TFile, fresh = false) {
-    if (!["md", "pdf"].includes(file.extension)) return;
+    if (!["md", "pdf"].includes(file.extension.toLowerCase())) return;
     const serial = ++this.selection;
     if (file.path === this.source?.path && !this.historyFailed && (!fresh ||
-        (!this.streaming && !this.inputEl.value && !this.quote && !this.plugin.chatStore.get(this.session!.id)?.length))) {
+        (!this.streaming && !this.restoring && !this.inputEl.value && !this.quote && !this.plugin.chatStore.get(this.session!.id)?.length))) {
       await this.restoring;
       this.inputEl.focus();
       return;
@@ -445,8 +435,8 @@ export class AIReaderView extends ItemView {
     this.plugin.conversations.select(item.id);
     this.titleText.setText(item.title);
     const file = this.app.vault.getFileByPath ? this.app.vault.getFileByPath(item.path) : this.app.vault.getAbstractFileByPath(item.path) as TFile;
-    this.source = file && ["md","pdf"].includes(file.extension) ? {file, path: file.path,
-      kind: file.extension === "pdf" ? "pdf" : "md", blocks: null} : null;
+    this.source = file && ["md","pdf"].includes(file.extension.toLowerCase()) ? {file, path: file.path,
+      kind: file.extension.toLowerCase() === "pdf" ? "pdf" : "md", blocks: null} : null;
     const source = this.source;
     const draft = this.plugin.drafts.get(item.id);
     this.inputEl.value = draft?.text ?? "";
@@ -503,8 +493,8 @@ export class AIReaderView extends ItemView {
       const viewer = !fromVault && generation === undefined && !source.pdfStamp && this.pdfLeaf(source.file)?.view;
       const isCurrent = () => this.source === source && !this.closed && source.pdfChanged === generation &&
         stamp === source.file.stat.mtime + ":" + source.file.stat.size;
-      const pdf = viewer ? await extractPdfBlocks(viewer, isCurrent) :
-        await extractStoredPdf(await this.app.vault.readBinary(source.file), isCurrent);
+      const readFile = async () => extractStoredPdf(await this.app.vault.readBinary(source.file), isCurrent);
+      const pdf = await extractPdfBlocks(viewer || undefined, isCurrent, readFile);
       if (!isCurrent()) throw new Error("PDF 在读取时已变化，请重试。");
       blocks = pdf.blocks;
       source.pdfDigest = pdf.digest;
@@ -655,17 +645,21 @@ export class AIReaderView extends ItemView {
     owner.load();
     this.renderOwners.set(bubble, owner);
     try {
-      await renderAssistant(bubble, text, {
+      const buttons = new Map<number, HTMLButtonElement>();
+      const suggestions = await renderAssistant(bubble, text, {
         app: this.app, component: owner, sourcePath: source?.path ?? "", references,
         unresolvedLabel: evidence ? "原文待核对" : "缺少来源快照",
         unresolvedQuote: id => evidence?.anchors?.find(a => a.id === id)?.quote,
         onNavigate: go, onFig: b => void checked(b, verified => void this.explainFigure(verified)),
-        onApply: (b, kind, comment, btn) => void checked(b, verified =>
-          void this.applyFromButton(source!, verified, kind, comment, btn, () => go(b),
-            verify(b))),
-        onPreview: (b, ev) => this.showPreview(b, ev),
+        onAnnotationButton: (id, button) => buttons.set(id, button),
+        onPreview: (text, ev) => this.showPreview(text, ev),
         onPreviewOut: () => (this.previewEl.style.display = "none"),
       });
+      if (source && buttons.size && this.renderOwners.get(bubble) === owner) {
+        const row = message && !bubble.closest(".air-tool-thought")
+          ? bubble.closest(".air-msg")?.querySelector<HTMLElement>(".air-actions") : null;
+        return this.bindAnnotationActions(source, evidence, suggestions, buttons, row, go, references);
+      }
     } catch (error) {
       if (this.renderOwners.get(bubble) !== owner) return;
       owner.unload();
@@ -698,18 +692,6 @@ export class AIReaderView extends ItemView {
         if (source !== this.source || msg !== this.msgsEl.lastElementChild) return;
         const preset = PRESETS.find(p => p.q === question);
         void this.send(question, {replace: msg, broad: preset?.broad, annos: preset?.annos, withFigures: preset?.withFigures});
-      };
-    }
-    const dCount = new Set(Array.from(fullText.matchAll(/\[\[(?:hl|note):B?(\d+)/g), (m) => m[1])).size;
-    if (dCount > 0 && source && message?.evidence?.anchors?.length) {
-      const applyAll = mk("应用全部标注 (" + dCount + ")");
-      applyAll.onclick = async () => {
-        if ((applyAll as any)._busy) return; (applyAll as any)._busy = true; applyAll.setText("应用中…");
-        try {
-          const n = await this.autoApplyDirectives(source, fullText, message.evidence);
-          applyAll.setText(n ? "已应用 " + n + " 处" : "没有新增标注");
-        } catch (e: any) { applyAll.setText("失败：" + e.message); }
-        finally { (applyAll as any)._busy = false; }
       };
     }
     if (question !== null && source && !message?.turnState) {
@@ -886,13 +868,13 @@ export class AIReaderView extends ItemView {
       if (answer.evidence && !source.blocks) {
         try { await this.ensureBlocks(source); } catch { /* The saved quote remains available. */ }
       }
-      await this.renderInto(answerEl, full, source, answer);
-      ensureCurrent();
       this.addActions(msg, full, text, source, answer);
+      const applyPending = await this.renderInto(answerEl, full, source, answer);
+      ensureCurrent();
       this.addMetaLine(msg, meta, full);
       this.setStatus("");
-      if (opts.autoApply) {
-        const n = await this.autoApplyDirectives(source, full, answer.evidence);
+      if (opts.autoApply && applyPending) {
+        const n = await applyPending();
         if (current()) this.setStatus(n ? "已自动高亮 " + n + " 处。" : "未识别到可高亮的句子。");
       }
     } catch (e: any) {
@@ -908,9 +890,9 @@ export class AIReaderView extends ItemView {
         const answer = response(partial, this.cancel ? "stopped" : "failed", this.cancel ? undefined : String(e.message || e));
         commit(answer);
         this.releaseRenders(bubble);
+        this.addActions(msg, partial, text, source, answer);
         await this.renderInto(bubble, partial, source, answer);
         if (!current()) return;
-        this.addActions(msg, partial, text, source, answer);
         this.setStatus("");
       }
     } finally {
@@ -1132,32 +1114,86 @@ export class AIReaderView extends ItemView {
     };
   }
 
-  // Apply [[hl]]/[[note]] directives from an answer to the source of that answer.
-  private async autoApplyDirectives(source: SourceDoc, text: string, evidence: CitationEvidence | undefined): Promise<number> {
-    if (this.source !== source) throw new Error("原文已切换");
-    const byId = resolveEvidence(evidence, await this.ensureBlocks(source), source.pdfDigest);
-    if (this.source !== source) throw new Error("原文已切换");
-    const re = /(?:\b(contribution|method|result|limitation|keyterm)\b[^\[]{0,40})?\[\[(hl|note):B?(\d+)(?:\|([^\]]*))?\]\]/gi;
-    const perBlock = new Map<number, { comment: string; category: string | null }>();
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
-      const cat = m[1] ? m[1].toLowerCase() : null;
-      const id = Number(m[3]);
-      const note = m[2].toLowerCase() === "note" ? (m[4] || "") : "";
-      const cur = perBlock.get(id) || { comment: "", category: null };
-      if (note && !cur.comment) cur.comment = note;
-      if (cat && !cur.category) cur.category = cat;
-      perBlock.set(id, cur);
+  // Single, bulk and automatic apply share the same targets and undo receipts.
+  private bindAnnotationActions(source: SourceDoc, evidence: CitationEvidence | undefined,
+    suggestions: Map<number, AnnotationSuggestion>, buttons: Map<number, HTMLButtonElement>,
+    row: HTMLElement | null, navigate: (block: Block) => void, references: ReadonlyMap<number, Block>) {
+    const pending = new Set(suggestions.keys());
+    const bulk = row?.createEl("button", {cls: "air-action"});
+    let busy = false;
+    const refresh = () => {
+      if (bulk) {
+        bulk.disabled = busy || !pending.size;
+        bulk.setText(pending.size ? "应用全部标注 (" + pending.size + ")" : "没有待应用标注");
+        bulk.hidden = !pending.size;
+      }
+      for (const button of buttons.values()) button.disabled = busy;
+    };
+
+    const apply = async (ids: number[]) => {
+      if (busy || this.source !== source || !ids.length) return 0;
+      busy = true;
+      refresh();
+      try {
+        const verified = resolveEvidence(evidence, await this.ensureBlocks(source), source.pdfDigest);
+        if (this.source !== source) throw new Error("原文已切换");
+        const verify = verifyMarkdownBatch(evidence);
+        const items = ids.map(id => {
+          const block = verified.get(id);
+          if (!block || !buttons.has(id)) throw new Error("无法核对 B" + id + " 的原文，未应用标注。");
+          const {category, comments} = suggestions.get(id)!;
+          return {block, category, comment: comments.join("\n\n"), verifyBlock: (current: Block[]) => verify(current, id)};
+        });
+        const applied = await this.applyAnnotations(source, items);
+        const receipts = new Map(applied.map(r => [r.blockId, r.uid]));
+        for (const id of ids) {
+          const button = buttons.get(id)!;
+          const block = verified.get(id)!;
+          const uid = receipts.get(block.id);
+          const label = button.textContent;
+          const applyClick = button.onclick;
+          pending.delete(id);
+          button.addClass("air-apply-done");
+          button.setText((uid ? "已标注 " : "未新增 ") + locLabel(block) + " · 跳转");
+          button.onclick = () => {
+            if (this.source !== source) return;
+            if (uid && source.kind === "md") void this.navigateTo(block, uid);
+            else navigate(references.get(id)!);
+          };
+          if (!uid) continue;
+          const undo = button.ownerDocument.createElement("button");
+          undo.type = "button";
+          undo.className = "air-apply-del";
+          undo.textContent = "撤销";
+          undo.setAttribute("aria-label", "撤销 " + locLabel(block) + " 的标注 · " + block.text.slice(0, 80));
+          button.after(undo);
+          undo.onclick = async () => {
+            if (busy || this.source !== source) return;
+            busy = true;
+            refresh();
+            undo.disabled = true;
+            try {
+              await this.removeAnnotations(source, [uid]);
+              pending.add(id);
+              button.removeClass("air-apply-done");
+              button.setText(label);
+              button.onclick = applyClick;
+              if (undo.ownerDocument.activeElement === undo) { button.disabled = false; button.focus(); }
+              undo.remove();
+            } catch (e) { new Notice(String(e.message || e)); }
+            finally { busy = false; undo.disabled = false; refresh(); }
+          };
+        }
+        return applied.length;
+      } finally { busy = false; refresh(); }
+    };
+    for (const [id, button] of buttons) {
+      button.onclick = () => apply([id]).catch(e => new Notice(String(e.message || e)));
     }
-    const items: ApplyItem[] = [];
-    const verify = verifyMarkdownBatch(evidence);
-    for (const [id, info] of perBlock) {
-      const b = byId.get(id);
-      if (!b) throw new Error("无法核对 B" + id + " 的原文，未应用本组标注。");
-      items.push({ block: b, comment: info.comment, category: info.category,
-        verifyBlock: current => verify(current, id) });
-    }
-    return items.length ? (await this.applyAnnotations(source, items)).length : 0;
+    const applyPending = () => apply([...pending]);
+    if (bulk) bulk.onclick = () => applyPending().catch(e => bulk.setText("失败：" + e.message));
+    refresh();
+    return applyPending;
   }
 
   // ------------------------------------------------- navigation & previews
@@ -1208,9 +1244,9 @@ export class AIReaderView extends ItemView {
       } catch (e) {}
     }
   }
-  private showPreview(block: Block, ev: MouseEvent) {
+  private showPreview(text: string, ev: MouseEvent) {
     const p = this.previewEl;
-    p.setText(block.text.length > 600 ? block.text.slice(0, 600) + "…" : block.text);
+    p.setText(text);
     p.style.display = "block";
     const target = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     const panel = this.contentEl.getBoundingClientRect();
@@ -1218,56 +1254,6 @@ export class AIReaderView extends ItemView {
     const below = target.bottom - panel.top + 4;
     p.style.left = left + "px";
     p.style.top = (below + p.offsetHeight <= panel.height ? below : Math.max(4, target.top - panel.top - p.offsetHeight - 4)) + "px";
-  }
-
-  private async applyFromButton(source: SourceDoc, block: Block, kind: "hl" | "note", comment: string,
-                                btn: HTMLElement, navigate?: () => void, verifyBlock?: ApplyItem["verifyBlock"]) {
-    if (this.source !== source || btn.getAttribute("aria-busy") === "true") return;
-    btn.setAttribute("aria-busy", "true");
-    const original = btn.getText();
-    const tooltip = btn.title;
-    const applyClick = btn.onclick;
-    btn.setText("…");
-    try {
-      const [result] = await this.applyAnnotations(source, [{ block, comment: kind === "note" ? comment : "", verifyBlock }]);
-      if (!result) { btn.setText("已存在 " + locLabel(block)); return; }
-      btn.addClass("air-apply-done");
-      btn.setText("已标注 " + locLabel(block) + " · 跳转");
-      btn.title = "跳转到标注原文";
-      const del = btn.ownerDocument.createElement("button");
-      del.type = "button";
-      del.className = "air-apply-del";
-      del.textContent = "撤销";
-      del.title = "取消该标注";
-      del.setAttribute("aria-label", "撤销 " + locLabel(block) + " 的标注");
-      btn.after(del);
-      del.onclick = async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (del.getAttribute("aria-busy") === "true") return;
-        del.setAttribute("aria-busy", "true");
-        try {
-          await this.removeAnnotations(source, [result.uid]);
-          btn.removeClass("air-apply-done");
-          btn.setText(original);
-          btn.title = tooltip;
-          btn.onclick = applyClick;
-          if (btn.ownerDocument.activeElement === del) btn.focus();
-          del.remove();
-        } catch (err: any) { new Notice(String(err.message || err)); }
-        finally { del.removeAttribute("aria-busy"); }
-      };
-      btn.onclick = e => {
-        e.preventDefault();
-        if (this.source !== source) return;
-        if (source.kind === "md") void this.navigateTo(block, result.uid);
-        else if (navigate) navigate();
-        else void this.navigateTo(block);
-      };
-    } catch (e: any) {
-      btn.setText(original);
-      new Notice(String(e.message || e));
-    } finally { btn.removeAttribute("aria-busy"); }
   }
 
   // --------------------------------------------------------- figure vision
@@ -1378,7 +1364,7 @@ export class AIReaderView extends ItemView {
   // --------------------------------------------------------------- misc ops
   private confirmClear(source: SourceDoc) {
     const modal = new Modal(this.app);
-    modal.modalEl.classList.add("air-reader-confirm");
+    modal.modalEl.classList.add("air-dialog");
     modal.titleEl.setText("清空当前对话？");
     modal.contentEl.createEl("p", {text: source.file.name});
     const actions = modal.contentEl.createDiv("modal-button-container");

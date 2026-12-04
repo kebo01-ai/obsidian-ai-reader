@@ -1,6 +1,6 @@
 import type editingToolbarPlugin from "src/plugin/main";
 import { CommandPicker, ChooseFromIconList, openSlider, ChangeCmdname } from "src/modals/suggesterModals";
-import { App, Setting, PluginSettingTab, Command, Notice, setIcon, DropdownComponent } from "obsidian";
+import { App, Setting, PluginSettingTab, Command, Notice, setIcon } from "obsidian";
 import { APPEND_METHODS, AESTHETIC_STYLES, POSITION_STYLES } from "src/settings/settingsData";
 import type { ToolbarStyleKey, StyleAppearanceSettings } from "src/settings/settingsData";
 import { selfDestruct, editingToolbarPopover, checkHtml } from "src/modals/editingToolbarModal";
@@ -19,11 +19,10 @@ import { ImportExportModal } from "src/modals/ImportExportModal";
 import { RegexCommandModal } from "src/modals/RegexCommandModal";
 import { ButtonComponent } from "obsidian";
 import { ConfirmModal } from "src/modals/ConfirmModal";
-import { createDefaultFrontmatterPromptSettings, getDefaultCustomPromptTemplates, PKMER_MODEL_OPTIONS, resolvePKMerModelForScene } from "src/ai/types";
+import { createDefaultFrontmatterPromptSettings, getDefaultCustomPromptTemplates } from "src/ai/types";
 import type { CustomModelApiFormat, CustomPromptTemplate } from "src/ai/types";
 import { AIUrlHelper } from "src/ai/urlValidation";
 import { getAIErrorMessage } from "src/ai/errorHandling";
-import { getPKMerAIEntryUrl, getPKMerAIQuotaUrl } from "src/ai/pkmerWeb";
 // 添加类型定义
 interface SubmenuCommand {
   id: string;
@@ -3275,29 +3274,10 @@ export class editingToolbarSettingTab extends PluginSettingTab {
     const inlineCompletionEnabled = aiEnabled && this.plugin.settings.ai.enableInlineCompletion;
     const autoCompletionEnabled = inlineCompletionEnabled && this.plugin.settings.ai.completionTrigger === 'auto';
     const customModelEnabled = aiEnabled && this.plugin.settings.ai.enableCustomModel;
-    const pkmerModelRoutingMode = this.plugin.settings.ai.pkmerModelRouting.mode;
-    const getPkmerModelLabel = (model: string): string => {
-      switch (model) {
-        case '04-fast':
-          return t('Light model');
-        case '03-agent':
-          return t('Reasoning model');
-        default:
-          return model;
-      }
-    };
-    const addPkmerModelOptions = (dropdown: DropdownComponent) => {
-      PKMER_MODEL_OPTIONS.forEach((option) => {
-        dropdown.addOption(option.value, getPkmerModelLabel(option.value));
-      });
-      return dropdown;
-    };
     const createCard = (options: {
       title: string;
       desc: string;
-      badge?: string;
       toggle?: { value: boolean; onChange: (value: boolean) => void };
-      headerDropdown?: { options: {value: string; label: string}[]; value: string; onChange: (value: string) => void };
       collapsible?: boolean;
       open?: boolean;
     }): HTMLElement => {
@@ -3328,20 +3308,6 @@ export class editingToolbarSettingTab extends PluginSettingTab {
           newVal ? toggleEl.addClass('is-enabled') : toggleEl.removeClass('is-enabled');
           toggle.onChange(newVal);
         });
-      } else if (options.headerDropdown) {
-        const { headerDropdown } = options;
-        const sel = header.createEl('select', { cls: 'editing-toolbar-ai-card-header-select dropdown' });
-        headerDropdown.options.forEach(opt => {
-          const o = sel.createEl('option', { text: opt.label });
-          o.value = opt.value;
-          if (opt.value === headerDropdown.value) o.selected = true;
-        });
-        sel.addEventListener('click', (e) => e.stopPropagation());
-        sel.addEventListener('change', (e) => {
-          headerDropdown.onChange((e.target as HTMLSelectElement).value);
-        });
-      } else if (options.badge) {
-        header.createDiv({ cls: 'editing-toolbar-ai-card-badge', text: options.badge });
       }
 
       if (options.collapsible) {
@@ -3400,70 +3366,13 @@ export class editingToolbarSettingTab extends PluginSettingTab {
         }));
 
     if (aiEnabled) {
-      const accountBody = createCard({
-        title: t('PKMer AI'),
-        desc: t('Log in to PKMer AI to get free AI features without manual model setup.'),
-        badge: this.plugin.settings.ai.pkmer.userInfo ? t('Logged in') : t('Not logged in'),
-      });
-
-      const pkmerAccountDesc = createFragment();
-      pkmerAccountDesc.append(this.plugin.aiManager.getPKMerStatusText());
-      if (this.plugin.settings.ai.pkmer.userInfo?.ai_quota?.quota !== undefined) {
-        pkmerAccountDesc.append(' ');
-        const quotaLink = createEl('a');
-        quotaLink.textContent = t('More Quota');
-        quotaLink.href = getPKMerAIQuotaUrl();
-        quotaLink.target = '_blank';
-        quotaLink.rel = 'noopener noreferrer';
-        pkmerAccountDesc.appendChild(quotaLink);
+      if (!customModelEnabled && this.plugin.readerModel) {
+        new Setting(basicBody)
+          .setName('AI-Reader')
+          .setDesc(t('Use the model configured in Models and chat.'))
+          .addButton(button => button.setButtonText(t('Model settings')).onClick(() => this.plugin.readerModel?.openSettings()));
       }
 
-      new Setting(accountBody)
-        .setDesc(pkmerAccountDesc)
-        .addButton((button) => {
-          if (this.plugin.settings.ai.pkmer.userInfo) {
-            button.setButtonText(t('Logout')).onClick(async () => {
-              await this.plugin.aiManager.logoutFromPKMer();
-              this.display();
-            });
-            return;
-          }
-
-          button.setButtonText(t('Login')).setCta().onClick(async () => {
-            await this.plugin.aiManager.loginWithPKMer();
-            this.display();
-          });
-        })
-        .addButton((button) => {
-          if (!this.plugin.settings.ai.pkmer.userInfo) {
-            button.buttonEl.setCssStyles({ display: 'none' });
-            return;
-          }
-
-          button.setButtonText(t('Check Quota')).onClick(async () => {
-            await this.plugin.aiManager.refreshPKMerQuota();
-            this.display();
-          });
-        });
-
-       
-
-      if (!this.plugin.settings.ai.pkmer.userInfo) {
-        const accountLinkNote = accountBody.createDiv({ cls: 'editing-toolbar-ai-note' });
-        accountLinkNote.appendText(`${t('Need a PKMer AI account?')} `);
-        const accountLink = accountLinkNote.createEl('a', { text: t('Open PKMer AI') });
-        accountLink.href = getPKMerAIEntryUrl();
-        accountLink.target = '_blank';
-        accountLink.rel = 'noopener noreferrer';
-      }
-
-      const routeNote = accountBody.createDiv({
-        cls: 'editing-toolbar-ai-note',
-        text: t('Checking current AI route...'),
-      });
-      void this.plugin.aiManager.getProviderRouteStatusText().then((text) => {
-        routeNote.setText(text);
-      });
       const featuresBody = createCard({
         title: t('Editor Features'),
         desc: t('Configure inline completion and rewrite after your AI provider is ready.'),
@@ -3521,91 +3430,9 @@ export class editingToolbarSettingTab extends PluginSettingTab {
         }
       }
 
-
-
-
-      const pkmerModelBody = createCard({
-        title: t('PKMer Model'),
-        desc: t('Choose models by task.'),
-        headerDropdown: {
-          options: [
-            { value: 'smart', label: t('Default') },
-            { value: 'manual', label: t('Manual') },
-          ],
-          value: pkmerModelRoutingMode,
-          onChange: async (value) => {  // eslint-disable-line @typescript-eslint/no-misused-promises -- intentional
-            this.plugin.settings.ai.pkmerModelRouting.mode = value as 'smart' | 'manual';
-            await this.plugin.saveSettings();
-            this.display();
-          },
-        },
-        collapsible: true,
-        open: pkmerModelRoutingMode === 'manual',
-      });
-
-      if (pkmerModelRoutingMode === 'smart') {
-        const smartSummary = pkmerModelBody.createDiv({ cls: 'editing-toolbar-ai-note' });
-        smartSummary.createDiv({ text: `${t('Completion')}: ${getPkmerModelLabel(resolvePKMerModelForScene(this.plugin.settings.ai, 'completion'))}` });
-        smartSummary.createDiv({ text: `${t('Rewrite')}: ${getPkmerModelLabel(resolvePKMerModelForScene(this.plugin.settings.ai, 'rewrite'))}` });
-        smartSummary.createDiv({ text: `${t('Reasoning')}: ${getPkmerModelLabel(resolvePKMerModelForScene(this.plugin.settings.ai, 'reasoning'))}` });
-        smartSummary.createDiv({ text: `${t('Structured')}: ${getPkmerModelLabel(resolvePKMerModelForScene(this.plugin.settings.ai, 'artifact'))}` });
-      } else {
-        new Setting(pkmerModelBody)
-          .setName(t('Completion'))
-          .setDesc(t('Used for inline completion.'))
-          .addDropdown((dropdown) => {
-            addPkmerModelOptions(dropdown)
-              .setValue(this.plugin.settings.ai.pkmerModelRouting.completion)
-              .onChange(async (value: string) => {
-                this.plugin.settings.ai.pkmerModelRouting.completion = value;
-                await this.plugin.saveSettings();
-              });
-          });
-
-        new Setting(pkmerModelBody)
-          .setName(t('Rewrite'))
-          .setDesc(t('Used for normal rewrite.'))
-          .addDropdown((dropdown) => {
-            addPkmerModelOptions(dropdown)
-              .setValue(this.plugin.settings.ai.pkmerModelRouting.rewrite)
-              .onChange(async (value: string) => {
-                this.plugin.settings.ai.pkmerModelRouting.rewrite = value;
-                await this.plugin.saveSettings();
-              });
-          });
-
-        new Setting(pkmerModelBody)
-          .setName(t('Reasoning'))
-          .setDesc(t('Used for explain, summarize, and custom prompts.'))
-          .addDropdown((dropdown) => {
-            addPkmerModelOptions(dropdown)
-              .setValue(this.plugin.settings.ai.pkmerModelRouting.reasoning)
-              .onChange(async (value: string) => {
-                this.plugin.settings.ai.pkmerModelRouting.reasoning = value;
-                await this.plugin.saveSettings();
-              });
-          });
-
-        new Setting(pkmerModelBody)
-          .setName(t('Structured'))
-          .setDesc(t('Used for frontmatter and canvas.'))
-          .addDropdown((dropdown) => {
-            addPkmerModelOptions(dropdown)
-              .setValue(this.plugin.settings.ai.pkmerModelRouting.artifact)
-              .onChange(async (value: string) => {
-                this.plugin.settings.ai.pkmerModelRouting.artifact = value;
-                await this.plugin.saveSettings();
-              });
-          });
-      }
-
-      pkmerModelBody.createDiv({
-        cls: 'editing-toolbar-ai-note',
-        text: t('PKMer route only.'),
-      });
       const customBody = createCard({
         title: t('Custom Model (Optional)'),
-        desc: t('Custom model is used automatically when PKMer AI is unavailable.'),
+        desc: t('Override the AI-Reader model for editing tools.'),
         toggle: {
           value: this.plugin.settings.ai.enableCustomModel,
           onChange: async (value) => {  // eslint-disable-line @typescript-eslint/no-misused-promises -- intentional

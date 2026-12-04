@@ -2,14 +2,12 @@ import { requestUrl, type RequestUrlResponse } from "obsidian";
 import type EditingToolbarPlugin from "src/plugin/main";
 import { t } from "src/translations/helper";
 import { AIUserNoticeError, getAIErrorMessage, getRequestErrorStatus } from "./errorHandling";
-import { resolvePKMerModelForScene } from "./types";
-import type { CompletionParams, IAIService, PKMerModelScene, RewriteArtifactKind, RewriteInstruction, RewriteParams } from "./types";
+import type { ToolbarMessage } from "./reader-model";
+import type { CompletionParams, IAIService, RewriteArtifactKind, RewriteInstruction, RewriteParams } from "./types";
 import type { CustomModelApiFormat } from "./types";
-import { PKMerAuthService } from "./PKMerAuthService";
 import { AIUrlHelper } from "./urlValidation";
 
 interface ResolvedProvider {
-  kind: "pkmer" | "custom";
   apiFormat: CustomModelApiFormat;
   baseUrl: string;
   apiKey: string;
@@ -24,7 +22,6 @@ interface CustomProviderValidationResult {
 
 interface ChatCompletionOptions {
   maxTokens?: number;
-  pkmerScene?: PKMerModelScene;
 }
 
 interface ChatCompletionResult {
@@ -34,12 +31,10 @@ interface ChatCompletionResult {
 
 export class ToolbarAIService implements IAIService {
   private plugin: EditingToolbarPlugin;
-  private authService: PKMerAuthService;
   private customChatCompletionsUrlCache = new Map<string, string>();
 
-  constructor(plugin: EditingToolbarPlugin, authService: PKMerAuthService) {
+  constructor(plugin: EditingToolbarPlugin, private getCustomKey: () => string) {
     this.plugin = plugin;
-    this.authService = authService;
   }
 
   async *complete(params: CompletionParams, signal?: AbortSignal): AsyncIterable<string> {
@@ -118,11 +113,11 @@ export class ToolbarAIService implements IAIService {
           continue;
         }
 
-        await this.rethrowUserFacingRequestError(error, requestUrlValue);
+        this.rethrowUserFacingRequestError(error);
       }
     }
 
-    await this.rethrowUserFacingRequestError(lastError, candidateUrls[0] ?? provider.baseUrl);
+    this.rethrowUserFacingRequestError(lastError);
   }
 
   async listCustomOpenAIModels(): Promise<string[]> {
@@ -147,7 +142,7 @@ export class ToolbarAIService implements IAIService {
 
       throw this.createRequestResponseError(response, modelsUrl);
     } catch (error) {
-      await this.rethrowUserFacingRequestError(error, modelsUrl);
+      this.rethrowUserFacingRequestError(error);
     }
   }
 
@@ -172,7 +167,7 @@ export class ToolbarAIService implements IAIService {
 
       throw this.createRequestResponseError(response, modelsUrl);
     } catch (error) {
-      await this.rethrowUserFacingRequestError(error, modelsUrl);
+      this.rethrowUserFacingRequestError(error);
     }
   }
 
@@ -180,7 +175,6 @@ export class ToolbarAIService implements IAIService {
     const localPrefix = params.prefix.slice(-2000);
     const localSuffix = params.suffix.slice(0, 800);
     const contextBlock = params.context ? `\n\nLocal cursor metadata:\n${params.context}` : "";
-    const provider = await this.resolveProvider("completion");
     let accumulated = "";
 
     for (let round = 0; round < 3; round++) {
@@ -189,9 +183,7 @@ export class ToolbarAIService implements IAIService {
         signal,
         {
           maxTokens: this.getCompletionTokenBudget(localPrefix, localSuffix, accumulated, round),
-          pkmerScene: "completion",
         },
-        provider,
       );
 
       const nextSegment = this.removeRepeatedPrefix(accumulated, response.text);
@@ -214,26 +206,12 @@ export class ToolbarAIService implements IAIService {
   }
 
   private async requestRewrite(params: RewriteParams, signal?: AbortSignal): Promise<string> {
-    return this.requestChatCompletion(
-      this.buildRewriteMessages(params),
-      signal,
-      {
-        pkmerScene: this.resolveRewriteScene(params),
-      },
-    );
-  }
-
-  private async requestChatCompletion(
-    messages: Array<{ role: string; content: string }>,
-    signal?: AbortSignal,
-    options: ChatCompletionOptions = {},
-  ): Promise<string> {
-    const response = await this.requestChatCompletionResult(messages, signal, options);
-    return response.text;
+    const result = await this.requestChatCompletionResult(this.buildRewriteMessages(params), signal);
+    return result.text;
   }
 
   private async requestChatCompletionResult(
-    messages: Array<{ role: string; content: string }>,
+    messages: ToolbarMessage[],
     signal?: AbortSignal,
     options: ChatCompletionOptions = {},
     provider?: ResolvedProvider,
@@ -242,7 +220,13 @@ export class ToolbarAIService implements IAIService {
       throw new DOMException("Aborted", "AbortError");
     }
 
-    const resolvedProvider = provider ?? (await this.resolveProvider(options.pkmerScene));
+    if (!provider && !this.plugin.settings.ai.enableCustomModel) {
+      const reader = this.plugin.readerModel;
+      if (!reader?.isConfigured()) throw new AIUserNoticeError(t("Configure a model in AI-Reader → Models and chat."));
+      return reader.request(messages, signal, options.maxTokens);
+    }
+    const resolvedProvider = provider ?? this.getCustomProviderValidation().provider;
+    if (!resolvedProvider) throw new AIUserNoticeError(t("Please fill in the required custom model settings first."));
     const { response } = await this.requestChatCompletionsWithFallback(resolvedProvider, messages, signal, options);
 
     if (signal?.aborted) {
@@ -264,58 +248,39 @@ export class ToolbarAIService implements IAIService {
 
   private async requestChatCompletionsWithFallback(
     provider: ResolvedProvider,
-    messages: Array<{ role: string; content: string }>,
+    messages: ToolbarMessage[],
     signal?: AbortSignal,
     options: ChatCompletionOptions = {},
   ): Promise<{ response: RequestUrlResponse; requestUrlValue: string }> {
     const candidateUrls = this.getChatCompletionsCandidateUrls(provider);
     let lastError: unknown = null;
-    let retried401 = false;
 
     for (let index = 0; index < candidateUrls.length; index += 1) {
       const requestUrlValue = candidateUrls[index];
       try {
         const response = await this.executeChatCompletionsRequest(requestUrlValue, provider, messages, signal, options);
-        if (provider.kind === "custom") {
-          this.rememberCustomChatCompletionsUrl(provider.baseUrl, provider.apiFormat, requestUrlValue);
-        }
+        this.rememberCustomChatCompletionsUrl(provider.baseUrl, provider.apiFormat, requestUrlValue);
         return { response, requestUrlValue };
       } catch (error) {
         lastError = error;
 
-        // PKMer 401: token may have expired mid-session — try refresh + retry once
-        if (
-          !retried401
-          && provider.kind === "pkmer"
-          && getRequestErrorStatus(error) === 401
-        ) {
-          retried401 = true;
-          const refreshed = await this.authService.refreshFor401();
-          if (refreshed) {
-            provider = { ...provider, apiKey: this.authService.aiToken };
-            index -= 1; // retry same URL
-            continue;
-          }
-        }
-
-        const canRetryWithNextUrl = provider.kind === "custom"
-          && index < candidateUrls.length - 1
+        const canRetryWithNextUrl = index < candidateUrls.length - 1
           && this.isRetryableEndpointError(error);
         if (canRetryWithNextUrl) {
           continue;
         }
 
-        await this.rethrowUserFacingRequestError(error, requestUrlValue);
+        this.rethrowUserFacingRequestError(error);
       }
     }
 
-    await this.rethrowUserFacingRequestError(lastError, candidateUrls[0] ?? provider.baseUrl);
+    this.rethrowUserFacingRequestError(lastError);
   }
 
   private async executeChatCompletionsRequest(
     requestUrlValue: string,
     provider: ResolvedProvider,
-    messages: Array<{ role: string; content: string }>,
+    messages: ToolbarMessage[],
     signal?: AbortSignal,
     options: ChatCompletionOptions = {},
   ): Promise<RequestUrlResponse> {
@@ -337,14 +302,14 @@ export class ToolbarAIService implements IAIService {
   private buildRequestBody(
     requestUrlValue: string,
     provider: ResolvedProvider,
-    messages: Array<{ role: string; content: string }>,
+    messages: ToolbarMessage[],
     options: ChatCompletionOptions = {},
   ): Record<string, unknown> {
-    if (provider.kind === "custom" && provider.apiFormat === "ollama") {
+    if (provider.apiFormat === "ollama") {
       return this.buildOllamaRequestBody(requestUrlValue, provider, messages, options);
     }
 
-    if (provider.kind === "custom" && provider.apiFormat === "gemini") {
+    if (provider.apiFormat === "gemini") {
       return this.buildGeminiRequestBody(provider, messages, options);
     }
 
@@ -360,7 +325,7 @@ export class ToolbarAIService implements IAIService {
   private buildOllamaRequestBody(
     requestUrlValue: string,
     provider: ResolvedProvider,
-    messages: Array<{ role: string; content: string }>,
+    messages: ToolbarMessage[],
     options: ChatCompletionOptions = {},
   ): Record<string, unknown> {
     const ollamaOptions: Record<string, unknown> = {};
@@ -390,7 +355,7 @@ export class ToolbarAIService implements IAIService {
     };
   }
 
-  private buildOllamaGeneratePrompt(messages: Array<{ role: string; content: string }>): string {
+  private buildOllamaGeneratePrompt(messages: ToolbarMessage[]): string {
     const prompt = messages
       .filter((message) => typeof message.content === "string" && message.content.trim().length > 0)
       .map((message) => `${message.role.toUpperCase()}:\n${message.content.trim()}`)
@@ -401,7 +366,7 @@ export class ToolbarAIService implements IAIService {
 
   private buildGeminiRequestBody(
     provider: ResolvedProvider,
-    messages: Array<{ role: string; content: string }>,
+    messages: ToolbarMessage[],
     options: ChatCompletionOptions = {},
   ): Record<string, unknown> {
     const systemText = messages
@@ -426,44 +391,13 @@ export class ToolbarAIService implements IAIService {
     };
   }
 
-  private async resolveProvider(scene: PKMerModelScene = "rewrite"): Promise<ResolvedProvider> {
-    const pkmerProvider = await this.getPKMerProvider(scene);
-    if (pkmerProvider) {
-      return pkmerProvider;
-    }
-
-    const customProvider = this.getCustomProviderValidation().provider;
-    if (customProvider) {
-      return customProvider;
-    }
-
-    throw new Error("No AI provider is configured. Please log in to PKMer or fill in custom model settings.");
-  }
-
-  private async getPKMerProvider(scene: PKMerModelScene): Promise<ResolvedProvider | null> {
-    const settings = this.plugin.settings.ai;
-    const verified = await this.authService.verify();
-    if (!verified || !this.authService.aiToken) {
-      return null;
-    }
-
-    return {
-      kind: "pkmer",
-      apiFormat: "openai-compatible",
-      baseUrl: settings.pkmerApiBaseUrl,
-      apiKey: this.authService.aiToken,
-      model: resolvePKMerModelForScene(settings, scene),
-      temperature: settings.customModel.temperature,
-    };
-  }
-
   private getCustomProviderValidation(): CustomProviderValidationResult {
     if (!this.plugin.settings.ai.enableCustomModel) {
       return { provider: null, missing: ["disabled"] };
     }
 
     const custom = this.plugin.settings.ai.customModel;
-    const customApiKey = this.authService.customModelApiKey.trim();
+    const customApiKey = this.getCustomKey().trim();
     const customApiFormat = custom.apiFormat ?? "openai-compatible";
     const missing: string[] = [];
 
@@ -483,7 +417,6 @@ export class ToolbarAIService implements IAIService {
 
     return {
       provider: {
-        kind: "custom",
         apiFormat: customApiFormat,
         baseUrl: custom.baseUrl.trim(),
         apiKey: customApiKey,
@@ -498,14 +431,13 @@ export class ToolbarAIService implements IAIService {
     if (!this.plugin.settings.ai.enableCustomModel) return null;
     const custom = this.plugin.settings.ai.customModel;
     const configuredFormat = custom.apiFormat ?? "openai-compatible";
-    const apiKey = this.authService.customModelApiKey.trim();
+    const apiKey = this.getCustomKey().trim();
     if (configuredFormat !== apiFormat || !custom.baseUrl.trim()) return null;
     if (apiFormat === "gemini" && !apiKey) {
       throw new Error(t("Gemini API key is required."));
     }
 
     return {
-      kind: "custom",
       apiFormat,
       baseUrl: custom.baseUrl.trim(),
       apiKey,
@@ -514,15 +446,7 @@ export class ToolbarAIService implements IAIService {
     };
   }
 
-  private buildChatCompletionsUrl(baseUrl: string): string {
-    return this.buildChatCompletionsCandidateUrls(baseUrl)[0] ?? baseUrl.trim().replace(/\/+$/, "");
-  }
-
   private getChatCompletionsCandidateUrls(provider: ResolvedProvider): string[] {
-    if (provider.kind !== "custom") {
-      return [this.buildChatCompletionsUrl(provider.baseUrl)];
-    }
-
     const cacheKey = this.getCustomProviderCacheKey(provider.baseUrl, provider.apiFormat);
     const cachedUrl = this.customChatCompletionsUrlCache.get(cacheKey);
     const urls = provider.apiFormat === "ollama"
@@ -770,19 +694,7 @@ export class ToolbarAIService implements IAIService {
     return Array.from(new Set(names)).sort((left, right) => left.localeCompare(right));
   }
 
-  private async rethrowUserFacingRequestError(error: unknown, requestUrlValue: string): Promise<never> {
-    if (await this.isPKMerQuotaError(error, requestUrlValue)) {
-      throw new AIUserNoticeError(
-        t("PKMer AI request failed because your quota is insufficient. Please get more quota in PKMer and try again."),
-      );
-    }
-
-    if (this.isPKMerAuthError(error, requestUrlValue)) {
-      throw new AIUserNoticeError(
-        t("PKMer login has expired or is invalid. Please log in to PKMer again in Settings → AI."),
-      );
-    }
-
+  private rethrowUserFacingRequestError(error: unknown): never {
     const status = getRequestErrorStatus(error);
     if (status === 401) {
       throw new AIUserNoticeError(
@@ -821,41 +733,12 @@ export class ToolbarAIService implements IAIService {
     throw error;
   }
 
-  private isPKMerAuthError(error: unknown, requestUrlValue: string): boolean {
-    if (!/pkmer\.cn/i.test(requestUrlValue)) {
-      return false;
-    }
-    return getRequestErrorStatus(error) === 401;
-  }
-
-  private async isPKMerQuotaError(error: unknown, requestUrlValue: string): Promise<boolean> {
-    if (!/pkmer\.cn/i.test(requestUrlValue)) {
-      return false;
-    }
-
-    if (getRequestErrorStatus(error) !== 403) {
-      return false;
-    }
-
-    const quota = await this.authService.refreshQuota().catch(() => null);
-    const rawQuota = quota?.quota ?? quota?.remainingQuota;
-    if (typeof rawQuota === "number") {
-      const normalizedQuota = Number((rawQuota / 500000).toFixed(2));
-      if (normalizedQuota <= 1) {
-        return true;
-      }
-    }
-
-    const message = getAIErrorMessage(error).toLowerCase();
-    return /quota|credit|balance|insufficient|额度|点数|余量不足|余额不足/.test(message);
-  }
-
   private buildCompletionMessages(
     localPrefix: string,
     localSuffix: string,
     contextBlock: string,
     accumulated: string,
-  ): Array<{ role: string; content: string }> {
+  ): ToolbarMessage[] {
     const effectivePrefix = `${localPrefix}${accumulated}`;
     const continuationNote = accumulated
       ? "\n\nA draft continuation has already been generated. Continue exactly from where that draft ends. Do not repeat or paraphrase any previously generated text."
@@ -874,23 +757,7 @@ export class ToolbarAIService implements IAIService {
     ];
   }
 
-  private resolveRewriteScene(params: RewriteParams): PKMerModelScene {
-    if (params.artifactKind) {
-      return "artifact";
-    }
-
-    if (
-      params.instruction === "explain" ||
-      params.instruction === "summarize" ||
-      params.instruction === "custom"
-    ) {
-      return "reasoning";
-    }
-
-    return "rewrite";
-  }
-
-  private buildRewriteMessages(params: RewriteParams): Array<{ role: string; content: string }> {
+  private buildRewriteMessages(params: RewriteParams): ToolbarMessage[] {
     const instruction = this.buildRewriteInstruction(params.instruction, params.customPrompt);
     const hasTargetText = params.selectedText.trim().length > 0;
     const contextBlock = params.context ? `\n\nLocal document context:\n${params.context}` : "";

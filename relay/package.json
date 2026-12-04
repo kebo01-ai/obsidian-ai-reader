@@ -1,0 +1,17 @@
+{
+  "name": "ai-reader-relay",
+  "version": "0.1.0",
+  "description": "Single-device relay for AI-Reader",
+  "main": "server.cjs",
+  "scripts": {
+    "start": "node server.cjs",
+    "test": "node --test test.cjs"
+  },
+  "keywords": [],
+  "author": "kebo-ai",
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "dependencies": {
+    "ws": "8.23.1"
+  }
+}

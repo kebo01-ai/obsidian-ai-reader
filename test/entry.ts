@@ -2,10 +2,11 @@ export { parseMarkdownBlocks, splitSentences, buildSections, figKind, figIndex, 
 export { tokenize, buildContext, buildContextBounded, buildRetrievedContext } from "../src/retrieval";
 export { LLM } from "../src/llm";
 export { toolSchemas, agentTools, execTool } from "../src/agent";
+export { captureEvidence } from "../src/ai-reader/citation-evidence";
 export { maskTokens } from "../src/render";
 export { DEFAULT_SETTINGS } from "../src/types";
 export { htmlToText, decodeEntities, urlHost } from "../src/websearch";
-export { pdfDigest, pdfPageBlocks } from "../src/pdf";
+export { extractPdfBlocks, pdfDigest, pdfPageBlocks } from "../src/pdf";
 export { Annotator } from "../src/annotate";
 export { PdfAnnotator } from "../src/pdf-annotate";
 export { IndexMap } from "../src/makemd/shared/types/indexMap";
@@ -42,7 +43,7 @@ export { HomeActivity } from "../src/ai-reader/home-activity";
 export { summarizeWeeks } from "../src/ai-reader/home-pulse-weeks";
 export { legacyCacheKey } from "../src/persist";
 export { readPins, updatePins, validatePin } from "../src/ai-reader/home-pins";
-export { localEndpoint, probeMcp } from "../src/ai-reader/home-mcp";
+export { localEndpoint, probeMcp, probeEndpoint } from "../src/ai-reader/home-mcp";
 export { registerHomeDashboard } from "../src/ai-reader/home-dashboard";
 export { runHomePreviewChecks } from "./home-live-preview";
 export {parseAllMetadata, parseMetadata} from "../src/makemd/core/superstate/cacheParsers";
@@ -57,3 +58,4 @@ export { parseHomeWidget, serializeHomeWidget } from "../src/ai-reader/home-widg
 export { prepareHomeWidgetEdit } from "../src/ai-reader/home-widget-editor";
 export { recentAtlasEntries } from "../src/ai-reader/reading-atlas";
 export { ChatHistoryCache } from "../src/ai-reader/chat-history-cache";
+export { VaultMcp } from "../src/ai-reader/mcp/service";

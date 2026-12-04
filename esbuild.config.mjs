@@ -1,6 +1,8 @@
+import { createRequire } from "node:module";
 import builtins from "builtin-modules";
 import * as dotenv from "dotenv";
 import esbuild from "esbuild";
+import { relayInstaller } from "./scripts/relay-installer.mjs";
 import fs from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 
@@ -50,13 +52,14 @@ await esbuild.build({
   bundle: true,
   external: ["obsidian", "electron", "@codemirror/collab", "@codemirror/state", "@codemirror/view", ...builtins],
   format: "cjs",
+  alias: {ws: createRequire(import.meta.url).resolve("ws")},
   loader: {".ttf": "base64", ".svg": "text"},
   target: "es2020",
   charset: "utf8",
   logLevel: "info",
   sourcemap: releaseBuild ? false : "inline",
   minify: true,
-  define: {"process.env.NODE_ENV": production ? '"production"' : '"development"'},
+  define: {"process.env.NODE_ENV": production ? '"production"' : '"development"', AI_READER_RELAY_INSTALLER: JSON.stringify(await relayInstaller())},
   plugins: [inlineResources, {
     name: "toolbar-host-language",
     setup(build) {
