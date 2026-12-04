@@ -10,9 +10,28 @@ export function runHomePreviewChecks(doc: string) {
   ]});
   const count = () => state.field(homeLivePreview).decorations.size;
   assert.equal(count(), 0, "native code block owns the new homepage");
+  const native = state.field(homeLivePreview).block;
+  assert.ok(native && !native.decoration);
+  const proto = Object.getPrototypeOf(state.doc), original = proto.toString;
+  const own = Object.getOwnPropertyDescriptor(proto, "toString");
+  let fullReads = 0;
+  proto.toString = function () { fullReads++; return original.call(this); };
+  try {
+    state = state.update({changes: {from: state.doc.length, insert: "\ntext"}}).state;
+    assert.equal(count(), 0);
+    assert.equal(fullReads, 0, "typing after the native widget does not stringify the document");
+  } finally {
+    if (own) Object.defineProperty(proto, "toString", own);
+    else delete proto.toString;
+  }
   doc = doc.replace(/^```ai-reader-home\n(<!-- ai-reader:pins -->[\s\S]*?<!-- \/ai-reader:pins -->)\n```/m, "$1");
   state = state.update({changes: {from: 0, to: state.doc.length, insert: doc}}).state;
   assert.equal(count(), 1, "older homepage uses the pin decoration");
+  const end = state.doc.length;
+  state = state.update({changes: {from: end, insert: "\n<!-- ai-reader:pins -->"}}).state;
+  assert.equal(count(), 0, "a duplicate marker outside the cached widget disables it");
+  state = state.update({changes: {from: end, to: state.doc.length}}).state;
+  assert.equal(count(), 1);
   const pin = doc.indexOf("[Google]");
   state = state.update({selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(pin)])}).state;
   assert.equal(count(), 0);

@@ -15,6 +15,15 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
   const apply = prepareHomeWidgetEdit(repeated,"pulse",{lineStart:4,lineEnd:6});
   assert.equal(apply(repeated,"pulse\nfolder: Lab"), repeated.replace("> > pulse","> > pulse\r\n> > folder: Lab"));
   assert.throws(() => apply(repeated.replace("> > pulse","> > atlas"),"pulse\ntitle: Changed"));
+  const fence = "```ai-reader-home\npulse\n```";
+  const paired = "# A\n" + fence + "\n# B\n" + fence.replace("pulse", "atlas");
+  const editFirst = prepareHomeWidgetEdit(paired, "pulse", {lineStart: 1, lineEnd: 3});
+  assert.throws(() => editFirst(paired.replace("pulse", "atlas").replace(/atlas(\n```$)/, "pulse$1"), "atlas"));
+  assert.throws(() => editFirst("Intro\n" + paired, "pins"));
+  assert.equal(editFirst(paired.replace("# A", "# Updated"), "pins"), paired.replace("# A", "# Updated").replace("pulse", "pins"));
+  const last = prepareHomeWidgetEdit("# A\n" + fence, "pulse");
+  assert.throws(() => last("# A\n" + fence.replace("pulse", "atlas") + "\n" + fence, "pins"));
+  assert.equal(editFirst(paired + "\nAfter", "pins"), paired.replace("pulse", "pins") + "\nAfter");
   const now = Date.now(), index = new PulseIndex();
   const files = ["Lab/Nested/A.md","Lab2/B.md"].map(path => Object.assign(new TFile(),{path, extension:"md",basename:path,stat:{mtime:now}}));
   files.forEach(file => index.updateNote(file));

@@ -1,7 +1,7 @@
-import { EditorState, StateField, Text } from "@codemirror/state";
+import { EditorState, StateField, Text, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { editorLivePreviewField, parseYaml, setIcon } from "obsidian";
-import { Pin, readPins } from "./home-pins";
+import { hasPinMarker, Pin, readPins } from "./home-pins";
 
 function homeHeader(doc: Text) {
   const first = doc.line(1);
@@ -60,10 +60,12 @@ function pinRange(doc: Text) {
     const {markerStart: from, markerEnd: to, pins} = readPins(doc.toString());
     const line = doc.lineAt(from);
     // Obsidian already renders the fenced dashboard block in Live Preview.
-    if (line.number > 1 && doc.line(line.number - 1).text.trim() === "```ai-reader-home") return null;
+    const previous = doc.line(Math.max(1, line.number - 1));
+    const guardFrom = previous.from;
+    if (previous.text.trim() === "```ai-reader-home") return {guardFrom, from, to, decoration: null};
     // Block decorations must start and end on line boundaries.
     if (doc.lineAt(from).from === from && doc.lineAt(to).to === to) {
-      return {from, to, decoration: Decoration.replace({block: true, inclusive: false, widget: new PinLinks(pins)})};
+      return {guardFrom, from, to, decoration: Decoration.replace({block: true, inclusive: false, widget: new PinLinks(pins)})};
     }
   } catch { /* Show the original text while a link or marker is incomplete. */ }
   return null;
@@ -72,9 +74,22 @@ function pinRange(doc: Text) {
 function display(state: EditorState, header: ReturnType<typeof homeHeader>, block: ReturnType<typeof pinRange>) {
   const live = header.home && !!state.field(editorLivePreviewField, false);
   const editing = block && state.selection.ranges.some(r => r.from <= block.to && r.to >= block.from);
-  const decorations = live && block && !editing
+  const decorations = live && block?.decoration && !editing
     ? Decoration.set(block.decoration.range(block.from, block.to)) : Decoration.none;
   return {header, block, live, decorations};
+}
+
+// A new marker outside the cached range can invalidate its uniqueness. Check just
+// the edited lines in the new document, including markers formed by joining lines.
+function updatePinRange(previous: ReturnType<typeof pinRange>, tr: Transaction) {
+  if (!previous || tr.changes.touchesRange(previous.guardFrom, previous.to)) return pinRange(tr.newDoc);
+  let insertedMarker = false;
+  tr.changes.iterChangedRanges((_from, _to, from, to) => {
+    if (!insertedMarker) insertedMarker = hasPinMarker(tr.newDoc.sliceString(tr.newDoc.lineAt(from).from, tr.newDoc.lineAt(to).to));
+  });
+  if (insertedMarker) return pinRange(tr.newDoc);
+  return {...previous, guardFrom: tr.changes.mapPos(previous.guardFrom), from: tr.changes.mapPos(previous.from),
+    to: tr.changes.mapPos(previous.to)};
 }
 
 export const homeLivePreview = StateField.define<ReturnType<typeof display>>({
@@ -88,7 +103,7 @@ export const homeLivePreview = StateField.define<ReturnType<typeof display>>({
     if (!header.home && header === previous.header) return previous;
     const live = header.home && !!tr.state.field(editorLivePreviewField, false);
     if (!tr.docChanged && !tr.selection && live === previous.live) return previous;
-    const block = header.home && tr.docChanged ? pinRange(tr.newDoc) : previous.block;
+    const block = header.home && tr.docChanged ? updatePinRange(previous.block, tr) : previous.block;
     return display(tr.state, header, header.home ? block : null);
   },
   provide: field => [

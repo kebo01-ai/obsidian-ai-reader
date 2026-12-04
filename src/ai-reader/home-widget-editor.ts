@@ -61,15 +61,16 @@ export function prepareHomeWidgetEdit(note: string, source: string, section?: Se
   if (scoped.length !== 1) {
     throw new Error(scoped.length ? "有多个相同的小组件，请在 Markdown 中为它们设置不同的内容。" : changed);
   }
-  const target = scoped[0];
+  const block = scoped[0];
   return (current: string, replacement: string) => {
     const lines = current.split("\n");
-    let block = target;
     if (current !== note) {
+      // A matching body at a different position may be a different widget.
+      // Revalidate the original section, including its enclosing fence context.
       const candidates = matchingFences(lines, source);
-      if (matches.length !== 1 || candidates.length !== 1) throw new Error(changed);
-      block = candidates[0];
-      if (lines.slice(block.start, block.end + 1).join("\n") !== original.slice(target.start, target.end + 1).join("\n")) {
+      if (matches.length !== 1 || candidates.length !== 1 ||
+          candidates[0].start !== block.start || candidates[0].end !== block.end ||
+          lines.slice(block.start, block.end + 1).some((line, i) => line !== original[block.start + i])) {
         throw new Error(changed);
       }
     }

@@ -3,6 +3,10 @@ export interface Pin { label: string; url: string; }
 const start = "<!-- ai-reader:pins -->";
 const end = "<!-- /ai-reader:pins -->";
 
+export function hasPinMarker(text: string) {
+  return text.includes(start) || text.includes(end);
+}
+
 export function validatePin(label: string, rawUrl: string): Pin {
   let url: URL;
   try { url = new URL(rawUrl.trim()); } catch { throw new Error("请输入完整的网址"); }
