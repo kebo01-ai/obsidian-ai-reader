@@ -45,6 +45,10 @@
   .air-settings .setting-item-control :is(input:not([type=checkbox]), select) { width: 100%; }
 }
 
+/* Native subpages are indexed by Settings search. The toolbar selector handles navigation here. */
+.vertical-tab-content .air-settings-index { display: none; }
+.vertical-tab-content .setting-item.air-settings-shell { display: block; padding: 0; background: transparent; border: 0; }
+
 .air-settings-nav {
   display: flex; flex-wrap: wrap; gap: 4px 12px;
   margin: 0 0 18px; border-bottom: 1px solid var(--background-modifier-border);

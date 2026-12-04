@@ -20,6 +20,7 @@ export async function loadEditingToolbar(host: Plugin & { disposed: boolean }, s
   // Only the parent plugin is installed in the community plugin registry.
   class HostedToolbar extends Toolbar {
     openHostedSettings = () => settings.openPage("toolbar");
+    refreshHostedSettings = () => settings.refreshToolbarSettings();
     addSettingTab(tab: PluginSettingTab) { this.panel = tab; }
     panel?: PluginSettingTab;
     loadData() { return store.load(); }

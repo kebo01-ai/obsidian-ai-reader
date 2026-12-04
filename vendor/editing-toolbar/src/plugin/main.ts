@@ -284,6 +284,7 @@ export default class editingToolbarPlugin extends Plugin {
   }
 
   openHostedSettings?: () => void;
+  refreshHostedSettings?: () => void;
 
   openPluginSettingsTab(tabId: string = this.manifest.id): void {
     if (this.openHostedSettings && tabId === this.manifest.id) { this.openHostedSettings(); return; }

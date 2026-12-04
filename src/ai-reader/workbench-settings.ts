@@ -1,10 +1,11 @@
-import { App, Plugin, PluginSettingTab } from "obsidian";
+import { App, Plugin, PluginSettingTab, type SettingDefinitionItem } from "obsidian";
 
 type Page = "reader" | "workspace" | "toolbar";
 const labels = {reader: "模型与对话", workspace: "工作空间", toolbar: "编辑工具栏"};
 
 export class WorkbenchSettings extends PluginSettingTab {
   private current: Page = "reader";
+  private shell?: HTMLElement;
   private shown?: PluginSettingTab;
   private pages: Partial<Record<Page, PluginSettingTab>>;
 
@@ -15,7 +16,25 @@ export class WorkbenchSettings extends PluginSettingTab {
 
   attachToolbar(tab: PluginSettingTab) {
     this.pages.toolbar = tab;
-    if (this.shown) this.renderNav(this.containerEl.querySelector(".air-settings-nav"));
+    if (this.update) this.update();
+    else if (this.shell) this.renderPage(this.shell);
+  }
+
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    const groups = this.pages.toolbar?.getSettingDefinitions().filter(def => "type" in def && def.type === "group") ?? [];
+    return [{
+      name: "", searchable: false,
+      render: setting => {
+        setting.settingEl.addClass("air-settings-shell");
+        this.renderPage(setting.settingEl);
+        return () => this.releasePage();
+      },
+    }, ...groups.map(group => ({...group, cls: "air-settings-index"}))];
+  }
+
+  refreshToolbarSettings() {
+    if (this.update) this.update();
+    else this.shown?.display();
   }
 
   openPage(page: Page) {
@@ -23,12 +42,16 @@ export class WorkbenchSettings extends PluginSettingTab {
     const {setting} = this.app as App & {setting: {open(): void; openTabById(id: string): unknown}};
     setting.open();
     setting.openTabById(this.host.manifest.id);
-    if (this.shown !== this.pages[page]) this.display();
+    if (this.shell && this.shown !== this.pages[page]) this.renderPage(this.shell);
   }
 
   display() {
-    this.shown?.hide();
-    const root = this.containerEl;
+    this.renderPage(this.containerEl);
+  }
+
+  private renderPage(root: HTMLElement) {
+    this.releasePage();
+    this.shell = root;
     root.empty();
     const bar = root.createEl("nav", {cls: "air-settings-nav", attr: {"aria-label": "工作台设置"}});
     this.renderNav(bar);
@@ -47,15 +70,20 @@ export class WorkbenchSettings extends PluginSettingTab {
       button.onclick = () => {
         if (key === this.current) return;
         this.current = key;
-        this.display();
+        this.renderPage(this.shell);
         this.containerEl.querySelector<HTMLButtonElement>('.air-settings-nav [aria-pressed="true"]')?.focus();
       };
     }
   }
 
-  hide() {
+  private releasePage() {
     this.shown?.hide();
     this.shown = undefined;
+    this.shell = undefined;
+  }
+
+  hide() {
+    this.releasePage();
     super.hide();
   }
 }

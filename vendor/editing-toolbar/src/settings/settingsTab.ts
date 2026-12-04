@@ -330,7 +330,7 @@ export class editingToolbarSettingTab extends PluginSettingTab {
    * directly would bypass the declarative renderer and detach the drag targets.
    */
   private refreshSettings(): void {
-    if (this.plugin.openHostedSettings) { this.renderSettings(this.containerEl, false); return; }
+    if (this.plugin.refreshHostedSettings) { this.plugin.refreshHostedSettings(); return; }
     const tab = this as unknown as { update?: () => void };
     if (typeof tab.update === 'function') {
       tab.update();
@@ -2063,30 +2063,20 @@ export class editingToolbarSettingTab extends PluginSettingTab {
 
   private createDeclarativeCommandListDefinition(): DeclarativeSettingsNode {
     const commands = this.getCommandsToEdit();
+    const names = commands.map(command => this.getLocalizedCommandName(command.name));
+    const counts = new Map<string, number>();
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
 
     return {
       type: 'list',
       heading: t('Editing Toolbar Commands'),
       cls: 'editingToolbarSettingsTabsContainer editing-toolbar-native-command-list',
       items: commands.map((command, index) => ({
-        name: this.getCommandDefinitionName(command, index, commands),
+        name: counts.get(names[index]) > 1 ? `${names[index]} (${command.id})` : names[index],
         aliases: this.getCommandSearchAliases(command),
         render: (setting: Setting) => this.renderDeclarativeCommand(setting, command, index),
       })),
     };
-  }
-
-  private getCommandDefinitionName(
-    command: Command,
-    index: number,
-    commands: Command[]
-  ): string {
-    const localizedName = this.getLocalizedCommandName(command.name);
-    const hasDuplicateName = commands.some((candidate, candidateIndex) => (
-      candidateIndex !== index
-      && this.getLocalizedCommandName(candidate.name) === localizedName
-    ));
-    return hasDuplicateName ? `${localizedName} (${command.id})` : localizedName;
   }
 
   private getCommandSearchAliases(command: Command): string[] {
