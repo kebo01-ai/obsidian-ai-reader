@@ -8,7 +8,26 @@ function deferred() {
   return {promise, resolve, reject};
 }
 
-module.exports = async function chatTests({AIReaderView, httpStreamLines, Conversations}) {
+module.exports = async function chatTests({ChatHistoryCache, AIReaderView, httpStreamLines, Conversations}) {
+  const cache = new ChatHistoryCache(undefined, 2);
+  const history = [{role: "user", content: "question"}];
+  cache.retain("open");
+  cache.restore("open", history);
+  cache.set("retry", history);
+  const firstWrite = deferred();
+  const earlier = cache.persist("retry", history, () => firstWrite.promise);
+  await assert.rejects(cache.persist("retry", history, async () => { throw Error("disk full"); }));
+  firstWrite.resolve();
+  await earlier;
+  for (let n = 0; n < 200; n++) cache.restore(String(n), history.slice());
+  assert.equal(cache.get("open"), history);
+  assert.equal(cache.get("retry"), history, "an older successful write cannot evict a newer failed edit");
+  assert.equal(cache.get("0"), undefined);
+  await cache.persist("retry", history, async () => {});
+  cache.release("open");
+  for (let n = 200; n < 205; n++) cache.restore(String(n), history.slice());
+  assert.equal(cache.get("open"), undefined);
+  assert.equal(cache.get("retry"), undefined);
   const {document, HTMLElement} = parseHTML("<html><body></body></html>");
   function create(tag, options = {}) {
     const el = this.ownerDocument.createElement(tag);
@@ -42,7 +61,7 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     const plugin = {
       host: {openReaderSettings() { settingsOpens++; }},
       conversations: new Conversations(app, "fixture"),
-      settings: {apiKey: "fixture", model: "fixture"}, chatStore: new Map(), markdownBlocks: {get: async () => [{id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15}]},
+      settings: {apiKey: "fixture", model: "fixture"}, chatStore: new ChatHistoryCache(), markdownBlocks: {get: async () => [{id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15}]},
       unsentConversations: new WeakMap(), drafts: new Map(), histSummary: new Map(), llm: {fmt: () => "chat", systemPrompt: text => text},
       persist: {loadChat: async () => [], saveChat: async () => {}, loadBlocks: async () => [
         {id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15},

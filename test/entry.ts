@@ -56,3 +56,4 @@ export { HomePulseSource } from "../src/ai-reader/home-pulse-source";
 export { parseHomeWidget, serializeHomeWidget } from "../src/ai-reader/home-widget-config";
 export { prepareHomeWidgetEdit } from "../src/ai-reader/home-widget-editor";
 export { recentAtlasEntries } from "../src/ai-reader/reading-atlas";
+export { ChatHistoryCache } from "../src/ai-reader/chat-history-cache";

@@ -9,7 +9,7 @@ class Element {
   setText(s) { this.text = s; }
   querySelector(s) { return this.children.find(c => c.cls === s.slice(1)); }
 }
-module.exports = async ({AIReaderView, Annotator, Conversations, parseMarkdownBlocks}) => {
+module.exports = async ({ChatHistoryCache, AIReaderView, Annotator, Conversations, parseMarkdownBlocks}) => {
   const original = "# Methods\n\nA sufficiently long experimental observation to test annotation durability.\n\nAn independent second observation serves as a control.\n";
   let note = original;
   const source = {file:{path:"paper.md"},kind:"md",path:"paper.md"}, app = appFixture([source.file]);
@@ -17,7 +17,7 @@ module.exports = async ({AIReaderView, Annotator, Conversations, parseMarkdownBl
   const store = new Conversations(app, "ai-reader");
   await store.ready();
   let reply;
-  const plugin = {conversations:store, chatStore:new Map(), settings:{apiKey:"fixture"}, deepRead:true,
+  const plugin = {conversations:store, chatStore:new ChatHistoryCache(), settings:{apiKey:"fixture"}, deepRead:true,
     annotator:new Annotator(app), llm:{fmt:()=>"chat",toolTurn:async () => reply(),pushAssistantToolTurn(){},pushToolResults(){}}};
   const view = new AIReaderView({}, plugin);
   view.source = source; view.titleText = new Element(); view.sourceEpoch = 1; view.closed = false;

@@ -123,6 +123,7 @@ export class AIReaderView extends ItemView {
     this.controller?.abort();
     this.sourceEpoch++;
     this.source = null;
+    if (this.session) this.plugin.chatStore.release(this.session.id);
     this.session = undefined;
     this.opening = undefined;
     this.restoring = null;
@@ -436,6 +437,10 @@ export class AIReaderView extends ItemView {
     this.streaming = false;
     const epoch = this.sourceEpoch;
     this.historyFailed = false;
+    if (this.session?.id !== item.id) {
+      this.plugin.chatStore.retain(item.id);
+      if (this.session) this.plugin.chatStore.release(this.session.id);
+    }
     this.session = item;
     this.plugin.conversations.select(item.id);
     this.titleText.setText(item.title);
@@ -477,8 +482,9 @@ export class AIReaderView extends ItemView {
     let hist = this.plugin.chatStore.get(id);
     if (!hist) {
       const saved = await this.plugin.conversations.messages(item);
+      if (this.sourceEpoch !== epoch || this.closed) return;
+      if (saved.length) this.plugin.chatStore.restore(id, saved);
       hist = this.plugin.chatStore.get(id) ?? saved;
-      if (hist.length) this.plugin.chatStore.set(id, hist);
     }
     if (this.sourceEpoch === epoch && !this.closed) await this.renderHistory(hist);
   }
@@ -788,7 +794,7 @@ export class AIReaderView extends ItemView {
     };
     try {
       if (!opts.replace || prior?.turnState) {
-        await this.plugin.conversations.save(item, hist);
+        await this.persistHistory(item, hist);
         ensureCurrent();
         this.titleText.setText(item.title);
       }
@@ -1019,7 +1025,7 @@ export class AIReaderView extends ItemView {
       // A user may have cleared this chat while a previous write was settling.
       const latest = this.plugin.chatStore.get(item.id);
       if (!latest?.includes(message)) return;
-      await this.plugin.conversations.save(item, latest, run.status === "running" ? "checkpoint" : "activity");
+      await this.persistHistory(item, latest, run.status === "running" ? "checkpoint" : "activity");
       if (current()) { this.plugin.conversations.select(item.id); this.titleText.setText(item.title); }
     };
     this.interruptTurn = () => {
@@ -1028,6 +1034,7 @@ export class AIReaderView extends ItemView {
       controller.abort();
       void checkpoint().catch(e => new Notice("标注记录保存失败：" + e.message));
     };
+    this.plugin.chatStore.retain(item.id);
     try {
       // Persist the run before the model can write anything to the source.
       await checkpoint();
@@ -1054,6 +1061,7 @@ export class AIReaderView extends ItemView {
       if (controller.signal.aborted && run.status === "running") run.status = "cancelled";
       try { await checkpoint(); }
       catch (e) { new Notice("标注记录保存失败：" + e.message); }
+      this.plugin.chatStore.release(item.id);
       if (current()) {
         headline.setText(annotationSummary(run));
         this.renderAgentSummary(bubble, source, message);
@@ -1088,6 +1096,7 @@ export class AIReaderView extends ItemView {
     button.onclick = async () => {
       if (button.disabled || this.sourceEpoch !== epoch || this.streaming) return;
       button.disabled = true;
+      this.plugin.chatStore.retain(conversation.id);
       try {
         if (run.undone) {
           const blocks = await this.ensureBlocks(source);
@@ -1117,9 +1126,9 @@ export class AIReaderView extends ItemView {
         button.setText(run.undone ? "重做本次标注" : "撤销本次标注");
         bubble.querySelector<HTMLElement>(".air-agent-sum")?.setText(message.content);
         const history = this.plugin.chatStore.get(conversation.id);
-        if (history?.includes(message)) await this.plugin.conversations.save(conversation, history);
+        if (history?.includes(message)) await this.persistHistory(conversation, history);
       } catch (e) { new Notice(String(e.message || e)); }
-      finally { button.disabled = false; }
+      finally { this.plugin.chatStore.release(conversation.id); button.disabled = false; }
     };
   }
 
@@ -1377,18 +1386,23 @@ export class AIReaderView extends ItemView {
     actions.createEl("button", {cls: "mod-warning", text: "清空对话"}).onclick = () => {
       modal.close();
       if (this.streaming || this.source !== source) return;
-      this.plugin.chatStore.set(this.session!.id, []);
+      const empty: ChatMessage[] = [];
+      this.plugin.chatStore.set(this.session!.id, empty);
       this.plugin.histSummary.delete(this.session!.id);
-      void this.saveHistory([]);
+      void this.saveHistory(empty);
       this.emptyChat();
       this.setStatus("已清空对话。");
       this.inputEl.focus();
     };
     modal.open();
   }
+  private persistHistory(item: Conversation, history: ChatMessage[], mode: "activity" | "checkpoint" = "activity") {
+    return this.plugin.chatStore.persist(item.id, history, () => this.plugin.conversations.save(item, history, mode));
+  }
+
   private async saveHistory(hist: ChatMessage[], item = this.session!, mode: "activity" | "checkpoint" = "activity") {
     try {
-      await this.plugin.conversations.save(item, hist, mode);
+      await this.persistHistory(item, hist, mode);
       if (item === this.session && !this.closed) this.titleText.setText(item.title);
     } catch (e) { new Notice("对话保存失败：" + e.message); }
   }

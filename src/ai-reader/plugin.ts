@@ -1,6 +1,7 @@
+import { ChatHistoryCache } from "./chat-history-cache";
 import { ConversationPicker } from "./conversation-picker";
 import { App, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from "obsidian";
-import { AIReaderSettings, DEFAULT_SETTINGS, ChatMessage } from "../types";
+import { AIReaderSettings, DEFAULT_SETTINGS } from "../types";
 import { LLM } from "../llm";
 import { Annotator } from "../annotate";
 import type { PdfAnnotator } from "../pdf-annotate";
@@ -49,7 +50,7 @@ export default class AIReaderPlugin {
 
   conversations!: Conversations;
   // Transient view state is isolated by conversation ID.
-  chatStore: Map<string, ChatMessage[]> = new Map();
+  readonly chatStore = new ChatHistoryCache(id => this.histSummary.delete(id));
   markdownBlocks!: MarkdownBlocks;
   private disposed = false;
   histSummary = new Map<string, {count: number; text: string}>();
