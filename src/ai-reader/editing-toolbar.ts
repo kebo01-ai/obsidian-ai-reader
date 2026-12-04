@@ -1,7 +1,9 @@
-import { FileSystemAdapter, type Plugin, normalizePath } from "obsidian";
+import { FileSystemAdapter, type Plugin, type PluginSettingTab, normalizePath } from "obsidian";
 import { ToolbarSettingsStore } from "./toolbar-settings";
 
-export async function loadEditingToolbar(host: Plugin & { disposed: boolean }) {
+import type { WorkbenchSettings } from "./workbench-settings";
+
+export async function loadEditingToolbar(host: Plugin & { disposed: boolean }, settings: WorkbenchSettings) {
   if (host.app.plugins.enabledPlugins.has("editing-toolbar")) return;
   const vault = host.app.vault;
   const adapter = vault.adapter;
@@ -17,6 +19,9 @@ export async function loadEditingToolbar(host: Plugin & { disposed: boolean }) {
   // Keep the existing command IDs for menus, shortcuts and external callers.
   // Only the parent plugin is installed in the community plugin registry.
   class HostedToolbar extends Toolbar {
+    openHostedSettings = () => settings.openPage("toolbar");
+    addSettingTab(tab: PluginSettingTab) { this.panel = tab; }
+    panel?: PluginSettingTab;
     loadData() { return store.load(); }
     saveData(data: unknown) { return store.save(data); }
   }
@@ -26,6 +31,7 @@ export async function loadEditingToolbar(host: Plugin & { disposed: boolean }) {
   host.register(() => toolbar.unload());
   try {
     await toolbar.load();
+    if (!host.disposed && toolbar.panel) settings.attachToolbar(toolbar.panel);
   } catch (error) {
     toolbar.unload();
     throw error;

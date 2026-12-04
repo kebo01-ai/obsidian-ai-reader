@@ -38,7 +38,9 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
     let active = a;
     const pdf = {...file("Revision"), name: "Revision.pdf", path: "Revision.pdf", extension: "pdf"};
     const app = require("./conversations").appFixture([a, b, pdf]);
+    let settingsOpens = 0;
     const plugin = {
+      host: {openReaderSettings() { settingsOpens++; }},
       conversations: new Conversations(app, "fixture"),
       settings: {apiKey: "fixture", model: "fixture"}, chatStore: new Map(), markdownBlocks: {get: async () => [{id: 0, type: "paragraph", text: "source sentence", startOffset: 0, endOffset: 15}]},
       unsentConversations: new WeakMap(), drafts: new Map(), histSummary: new Map(), llm: {fmt: () => "chat", systemPrompt: text => text},
@@ -129,6 +131,7 @@ module.exports = async function chatTests({AIReaderView, httpStreamLines, Conver
 
     plugin.settings.apiKey = "";
     key({});
+    assert.equal(settingsOpens, 1);
     assert.equal(el("textarea").value, "为什么");
     plugin.settings.apiKey = "fixture";
     view.quoteIntoComposer("选自另一篇的原文", b.path);

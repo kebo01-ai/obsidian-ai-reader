@@ -276,9 +276,7 @@ export class AIReaderView extends ItemView {
   }
 
   private openSettings() {
-    const settings = (this.app as any).setting;
-    settings?.open?.();
-    settings?.openTabById?.(this.plugin.manifest.id);
+    this.plugin.host.openReaderSettings();
   }
 
   private scrollLatest() {

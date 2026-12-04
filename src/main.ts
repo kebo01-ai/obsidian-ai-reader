@@ -144,6 +144,8 @@ import { EditorPreferences, importEditorPreferences } from "./ai-reader/editor-p
 import AIReaderPlugin from "./ai-reader/plugin";
 import { loadEditingToolbar } from "./ai-reader/editing-toolbar";
 import { homeLivePreview } from "./ai-reader/home-live-preview";
+import { WorkbenchSettings } from "./ai-reader/workbench-settings";
+import { AIReaderSettingTab } from "./settings";
 import { registerWorkbenchPalette } from "./ai-reader/palette";
 import "./ai-reader/palette.css";
 import { registerWorkbenchTools } from "./ai-reader/workbench-tools";
@@ -170,6 +172,8 @@ export default class MakeMDPlugin extends Plugin implements IMakeMDPlugin {
   superstate: Superstate;
   ui: ObsidianUI;
   aiReader?: AIReaderPlugin;
+  private workbenchSettings: WorkbenchSettings;
+  openReaderSettings() { this.workbenchSettings.openPage("reader"); }
 
 
 
@@ -697,7 +701,7 @@ this.markdownAdapter = new ObsidianMarkdownFiletypeAdapter(this);
     // Don't initialize here as it will be called during superstate.initialize()
 
     this.loadSuperState();
-    this.addSettingTab(new MakeMDPluginSettingsTab(this.app, this));
+
     await this.loadSpaces();
     if (this.disposed) return;
     this.loadContext();
@@ -717,9 +721,11 @@ this.markdownAdapter = new ObsidianMarkdownFiletypeAdapter(this);
     this.aiReader = new AIReaderPlugin(this);
     await this.aiReader.onload();
     if (this.disposed) return;
+    this.workbenchSettings = new WorkbenchSettings(this.app, this, new AIReaderSettingTab(this.app, this.aiReader), new MakeMDPluginSettingsTab(this.app, this));
+    this.addSettingTab(this.workbenchSettings);
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed) return;
-      void loadEditingToolbar(this).catch(error => {
+      void loadEditingToolbar(this, this.workbenchSettings).catch(error => {
         console.error("AI Reader could not load the editing toolbar", error);
         if (!this.disposed) new Notice("编辑工具栏加载失败，请检查工具栏配置。");
       });

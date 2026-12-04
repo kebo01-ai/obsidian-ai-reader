@@ -27,7 +27,7 @@ npm run deploy -- --vault "/path/to/your/vault"
 
 在 Obsidian 的 **设置 → 第三方插件** 启用 **AI 工作台**。如果已有本版本的构建产物，也可以把 `main.js`、`manifest.json` 和 `styles.css` 复制到 Vault 的 `.obsidian/plugins/ai-reader/`。
 
-配套主题支持浅色与深色。在部署命令中加入 `--with-theme` 即可一并安装，然后在 **设置 → 外观 → 主题** 中选择 **Reading Atlas**。在 **设置 → AI 工作台 · 工作空间 → 工作台配色** 默认使用石墨灰，也可以选择墨水蓝、琥珀棕、青玉绿（原配色）或跟随 Obsidian 强调色。手绘书导出为 SVG 时会保存当时的配色。
+配套主题支持浅色与深色。在部署命令中加入 `--with-theme` 即可一并安装，然后在 **设置 → 外观 → 主题** 中选择 **Reading Atlas**。在 **设置 → AI 工作台 → 工作空间 → 工作台配色** 默认使用石墨灰，也可以选择墨水蓝、琥珀棕、青玉绿（原配色）或跟随 Obsidian 强调色。手绘书导出为 SVG 时会保存当时的配色。
 
 ## 试一篇自己的文档
 

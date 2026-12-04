@@ -330,6 +330,7 @@ export class editingToolbarSettingTab extends PluginSettingTab {
    * directly would bypass the declarative renderer and detach the drag targets.
    */
   private refreshSettings(): void {
+    if (this.plugin.openHostedSettings) { this.renderSettings(this.containerEl, false); return; }
     const tab = this as unknown as { update?: () => void };
     if (typeof tab.update === 'function') {
       tab.update();
@@ -880,6 +881,7 @@ export class editingToolbarSettingTab extends PluginSettingTab {
   }
 
   display(): void {
+    if (this.plugin.openHostedSettings) { this.renderSettings(this.containerEl, false); return; }
     const tab = this as unknown as { update?: () => void };
     if (typeof tab.update === 'function') {
       tab.update();
@@ -893,7 +895,7 @@ export class editingToolbarSettingTab extends PluginSettingTab {
     this.destroySettingsResources();
     containerEl.empty();
     // 保持现有的头部代码
-    this.createHeader(containerEl);
+    if (!this.plugin.openHostedSettings) this.createHeader(containerEl);
 
     // 创建标签页容器
     const tabContainer = containerEl.createDiv({
@@ -903,7 +905,17 @@ export class editingToolbarSettingTab extends PluginSettingTab {
     // 创建标签页按钮
     const visibleTabs = SETTING_TABS;
 
-    visibleTabs.forEach(tab => {
+    if (this.plugin.openHostedSettings) {
+      const group = tabContainer.createEl('select', {cls: 'dropdown', attr: {'aria-label': '工具栏设置分类'}});
+      const names: Record<string, string> = {general:'常规', appearance:'外观', customcommands:'自定义命令', commands:'工具栏命令', ai:'AI 辅助', importexport:'导入与导出'};
+      for (const tab of visibleTabs) group.createEl('option', {value: tab.id, text: names[tab.id]});
+      group.value = this.activeTab;
+      group.onchange = () => {
+        this.activeTab = group.value;
+        this.display();
+        this.containerEl.querySelector<HTMLSelectElement>('.editing-toolbar-tabs select')?.focus();
+      };
+    } else visibleTabs.forEach(tab => {
       const tabButton = tabContainer.createDiv({
         cls: `editing-toolbar-tab ${this.activeTab === tab.id ? 'active' : ''}`
       });
@@ -992,10 +1004,12 @@ export class editingToolbarSettingTab extends PluginSettingTab {
   // 拆分设置项到不同方法
   private displayGeneralSettings(containerEl: HTMLElement): void {
     const generalSettingContainer = containerEl.createDiv('generalSetting-container');
-    generalSettingContainer.setCssStyles({ padding: '16px' });
-    generalSettingContainer.setCssStyles({ borderRadius: '8px' });
-    generalSettingContainer.setCssStyles({ backgroundColor: 'var(--background-secondary)' });
-    generalSettingContainer.setCssStyles({ marginBottom: '20px' });
+    if (!this.plugin.openHostedSettings) {
+      generalSettingContainer.setCssStyles({ padding: '16px' });
+      generalSettingContainer.setCssStyles({ borderRadius: '8px' });
+      generalSettingContainer.setCssStyles({ backgroundColor: 'var(--background-secondary)' });
+      generalSettingContainer.setCssStyles({ marginBottom: '20px' });
+    }
     new Setting(generalSettingContainer)
       .setName(t('Editing Toolbar Append Method'))
       .setDesc(t('Choose where Editing Toolbar will append upon regeneration.'))
@@ -1462,10 +1476,10 @@ export class editingToolbarSettingTab extends PluginSettingTab {
    */
   private openSettingsPage(pageId: string, openTab = true): boolean {
     if (openTab) {
-      this.app.setting.open();
-      this.app.setting.openTabById('editing-toolbar');
+      this.plugin.openPluginSettingsTab();
     }
 
+    if (this.plugin.openHostedSettings) { this.activeTab = pageId; this.display(); return true; }
     if (this.openDeclarativePage(this.pageDefinitionFor(pageId))) return true;
 
     const tabsContainer = (this.containerEl?.ownerDocument ?? document)
@@ -1484,8 +1498,7 @@ export class editingToolbarSettingTab extends PluginSettingTab {
    * Color" buttons in the toolbar colour palettes.
    */
   revealCustomColorPreset(settingClass: 'custom_bg' | 'custom_font'): void {
-    this.app.setting.open();
-    this.app.setting.openTabById('editing-toolbar');
+    this.plugin.openPluginSettingsTab();
 
     window.setTimeout(() => {
       this.openSettingsPage('general', false);
@@ -1503,8 +1516,7 @@ export class editingToolbarSettingTab extends PluginSettingTab {
 
   /** Opens the settings on the AI page. Used by the AI prompt panel. */
   revealAISettings(): void {
-    this.app.setting.open();
-    this.app.setting.openTabById('editing-toolbar');
+    this.plugin.openPluginSettingsTab();
 
     window.setTimeout(() => {
       this.openSettingsPage('ai', false);

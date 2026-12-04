@@ -44,3 +44,23 @@
   }
   .air-settings .setting-item-control :is(input:not([type=checkbox]), select) { width: 100%; }
 }
+
+.air-settings-nav {
+  display: flex; flex-wrap: wrap; gap: 4px 12px;
+  margin: 0 0 18px; border-bottom: 1px solid var(--background-modifier-border);
+}
+.air-settings-nav button {
+  height: auto; padding: 7px 3px; margin-bottom: -1px; border: 0; border-radius: 0;
+  border-bottom: 2px solid transparent; background: transparent; box-shadow: none;
+  font: 500 var(--font-ui-small)/1.5 var(--font-interface); color: var(--text-muted);
+}
+.air-settings-nav button[aria-pressed="true"] { color: var(--text-normal); border-bottom-color: currentColor; }
+.air-settings-nav button:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.air-settings-nav button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.air-settings-body .editing-toolbar-tabs { display: flex; justify-content: start; padding: 0; margin: 0 0 12px; border: 0; }
+.air-settings-body .editing-toolbar-content { padding-inline: 0; }
+
+.air-settings-body .generalSetting-container > .setting-item {
+  background: transparent; border: 0; box-shadow: none; border-radius: 0;
+  border-bottom: 1px solid var(--background-modifier-border); padding: 12px 0; margin: 0;
+}

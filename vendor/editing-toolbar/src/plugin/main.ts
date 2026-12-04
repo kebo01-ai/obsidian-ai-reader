@@ -283,7 +283,10 @@ export default class editingToolbarPlugin extends Plugin {
     this.app.commands.executeCommandById(this.getPluginCommandId(commandId));
   }
 
-  private openPluginSettingsTab(tabId: string = this.manifest.id): void {
+  openHostedSettings?: () => void;
+
+  openPluginSettingsTab(tabId: string = this.manifest.id): void {
+    if (this.openHostedSettings && tabId === this.manifest.id) { this.openHostedSettings(); return; }
     this.app.setting.open();
     this.app.setting.openTabById(tabId);
   }

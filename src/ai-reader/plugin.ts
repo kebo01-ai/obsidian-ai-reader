@@ -8,7 +8,7 @@ import { MarkdownBlocks } from "./markdown-blocks";
 import { Conversation, Conversations } from "./conversations";
 import { Persist } from "../persist";
 import { AIReaderView, VIEW_TYPE } from "../view";
-import { AIReaderSettingTab } from "../settings";
+
 import { registerCalloutStyles } from "./callout-styles";
 import { registerCallouts } from "./callouts";
 import { registerMarkdownTables } from "./markdown-tables";
@@ -22,6 +22,7 @@ import { registerCardLinks } from "./card-links";
 import type { EditorPreferences } from "./editor-preferences";
 
 export interface AIReaderHost extends Plugin {
+  openReaderSettings(): void;
   loadEditorPreferences(): Promise<EditorPreferences>;
   saveEditorPreferences(prefs: EditorPreferences): Promise<void>;
   loadAIReaderData: () => Promise<Partial<AIReaderSettings>>;
@@ -80,7 +81,6 @@ export default class AIReaderPlugin {
       if (file instanceof TFile && file.extension === "md") this.markdownBlocks.invalidate(file);
     }));
     this.host.addRibbonIcon("bot", "AI 对话", () => this.activateView());
-    this.host.addSettingTab(new AIReaderSettingTab(this.app, this));
 
     this.host.addCommand({ id: "open-panel", name: "打开 AI 对话面板", callback: () => this.activateView() });
     const documentCommand = (id: string, name: string, run?: (view: AIReaderView) => void) => {
