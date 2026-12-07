@@ -1,6 +1,6 @@
 // Code from https://github.com/valentine195/obsidian-admonition/blob/master/src/lang/helpers.ts
 
-import { moment } from 'obsidian';
+import { getLanguage, moment } from 'obsidian';
 
 import ar from './locale/ar';
 import cz from './locale/cz';
@@ -52,7 +52,10 @@ const localeMap: { [k: string]: Partial<typeof en> } = {
   'zh-tw': zhTW,
 };
 
-const locale = localeMap[moment.locale()];
+const language = (getLanguage?.() || moment.locale()).toLowerCase().replace('_', '-');
+const locale = localeMap[language] || (/^zh(?:-|$)/.test(language)
+  ? (/hant|tw|hk|mo/.test(language) ? zhTW : zhCN)
+  : localeMap[language.split('-')[0]]);
 
 export function t(str: string): string {
   if (typeof str !== 'string' || str.length === 0) {

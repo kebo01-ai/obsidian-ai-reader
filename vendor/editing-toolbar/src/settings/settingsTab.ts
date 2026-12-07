@@ -410,6 +410,7 @@ export class editingToolbarSettingTab extends PluginSettingTab {
       },
       {
         name: t('Mobile Enabled or Not'),
+        visible: !this.plugin.openHostedSettings,
         aliases: [t('Mobile Toolbar'), t('Enable on Mobile')],
         desc: t('Whether to enable on mobile devices with device width less than 768px.'),
         render: (setting: Setting) => setting.addToggle((toggle) => toggle
@@ -905,9 +906,8 @@ export class editingToolbarSettingTab extends PluginSettingTab {
     const visibleTabs = SETTING_TABS;
 
     if (this.plugin.openHostedSettings) {
-      const group = tabContainer.createEl('select', {cls: 'dropdown', attr: {'aria-label': '工具栏设置分类'}});
-      const names: Record<string, string> = {general:'常规', appearance:'外观', customcommands:'自定义命令', commands:'工具栏命令', ai:'AI 辅助', importexport:'导入与导出'};
-      for (const tab of visibleTabs) group.createEl('option', {value: tab.id, text: names[tab.id]});
+      const group = tabContainer.createEl('select', {cls: 'dropdown', attr: {'aria-label': t('Toolbar Settings')}});
+      for (const tab of visibleTabs) group.createEl('option', {value: tab.id, text: tab.name});
       group.value = this.activeTab;
       group.onchange = () => {
         this.activeTab = group.value;
@@ -1132,8 +1132,8 @@ export class editingToolbarSettingTab extends PluginSettingTab {
             this.display();
           });
       });
-    // Mobile setting
-    new Setting(generalSettingContainer)
+    // The hosted plugin is desktop-only.
+    if (!this.plugin.openHostedSettings) new Setting(generalSettingContainer)
       .setName(t('Mobile Enabled or Not'))
       .setDesc(t("Whether to enable on mobile devices with device width less than 768px."))
       .addToggle(toggle => toggle.setValue(this.plugin.settings?.isLoadOnMobile ?? false)

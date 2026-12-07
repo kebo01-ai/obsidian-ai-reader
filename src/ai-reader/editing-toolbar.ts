@@ -1,3 +1,4 @@
+import { ui } from "./ui-language";
 import { type Command, FileSystemAdapter, type Plugin, type PluginSettingTab, normalizePath } from "obsidian";
 import { ToolbarSettingsStore } from "./toolbar-settings";
 
@@ -60,7 +61,7 @@ export async function loadEditingToolbar(host: Plugin & { disposed: boolean }, s
     saveData(data: unknown) { return store.save(data); }
   }
   const toolbar = new HostedToolbar(host.app, {
-    ...host.manifest, id: "editing-toolbar", name: `${host.manifest.name} · 编辑工具栏`, version: "4.1.14", dir,
+    ...host.manifest, id: "editing-toolbar", name: `${host.manifest.name} · ${ui("编辑工具栏", "Editing toolbar")}`, version: "4.1.14", dir,
   });
   host.register(() => toolbar.unload());
   try {

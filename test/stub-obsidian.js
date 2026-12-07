@@ -2,6 +2,7 @@
  * plain Node for tests. Only members referenced at module-load time matter. */
 class Dummy {}
 module.exports = {
+  getLanguage: () => globalThis.fixtureUILanguage ?? "zh",
   editorLivePreviewField: require("@codemirror/state").StateField.define({create: () => true, update: value => value}),
   Platform: {isMobile: false},
   loadPdfJs: () => globalThis.fixtureLoadPdfJs(),

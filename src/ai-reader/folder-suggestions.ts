@@ -1,3 +1,4 @@
+import { ui } from "./ui-language";
 import type { Vault } from "obsidian";
 
 let nextList = 0;
@@ -15,7 +16,7 @@ export function folderSuggestions(vault: Vault) {
         vault.getAllLoadedFiles().filter(file => file.parent && "children" in file)).map(file => file.path);
       const query = input.value.trim().toLowerCase();
       const options = input.ownerDocument.createDocumentFragment();
-      if (allowRoot() && (!query || query === "/")) options.createEl("option", {value: "/", attr: {label: "整个笔记库"}});
+      if (allowRoot() && (!query || query === "/")) options.createEl("option", {value: "/", attr: {label: ui("整个笔记库", "Entire vault")}});
       for (const path of paths) {
         if (path.toLowerCase().includes(query) && include(path)) options.createEl("option", {value: path});
         if (options.childElementCount === 32) break;

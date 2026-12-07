@@ -31,7 +31,9 @@ npm run deploy -- --vault "/path/to/your/vault"
 
 在 Obsidian 的 **设置 → 第三方插件** 启用 **AI-Reader**。如果已有本版本的构建产物，也可以把 `main.js`、`manifest.json` 和 `styles.css` 复制到 Vault 的 `.obsidian/plugins/ai-reader/`。
 
-配套主题支持浅色与深色。在部署命令中加入 `--with-theme` 即可一并安装，然后在 **设置 → 外观 → 主题** 中选择 **Reading Atlas**。在 **设置 → AI-Reader → 工作空间 → 工作台配色** 默认使用石墨灰，也可以选择墨水蓝、琥珀棕、青玉绿（原配色）或跟随 Obsidian 强调色。手绘书导出为 SVG 时会保存当时的配色。
+配套主题支持浅色与深色。在部署命令中加入 `--with-theme` 即可一并安装，然后在 **设置 → 外观 → 主题** 中选择 **Reading Atlas**。在 **设置 → AI-Reader → 首页与外观 → 工作台配色** 默认使用石墨灰，也可以选择墨水蓝、琥珀棕、青玉绿（原配色）或跟随 Obsidian 强调色。手绘书导出为 SVG 时会保存当时的配色。
+
+设置页跟随 Obsidian 的界面语言，支持中文与英文。「模型与对话 → 回答语言」单独控制 AI 输出。
 
 工具栏的 AI 补全与改写默认使用「设置 → AI-Reader → 模型与对话」中的模型。需要为编辑单独指定服务时，可在「编辑工具栏 → AI」中启用自定义模型。
 
@@ -47,7 +49,7 @@ npm run deploy -- --vault "/path/to/your/vault"
 
 ## 让 agent 读取笔记
 
-运行 **配置 MCP Server**，选择共享子文件夹或输入 `/` 共享整个笔记库的 Markdown，开启所需连接并保存。插件自动生成可复用的共享令牌。选择 JSON 或 Codex TOML，点 **复制本机配置** 或 **复制远程配置** 即可配置多个客户端。可在对应端点点 **测试连接** 验证握手及可用工具。自托管中继的安装脚本可在远程中继设置中复制。详见[部署和连接指南](relay/README.md)。
+打开 **设置 → AI-Reader → Agent 访问 · MCP**（或运行命令 **配置 MCP Server**），选择共享子文件夹或输入 `/` 共享整个笔记库的 Markdown，开启所需连接并保存。插件自动生成可复用的共享令牌。选择 JSON 或 Codex TOML，点 **复制本机配置** 或 **复制远程配置** 即可配置多个客户端。可在对应端点点 **测试连接** 验证握手及可用工具。自托管中继的安装脚本可在远程中继设置中复制。详见[部署和连接指南](relay/README.md)。
 
 在同一设置里开启 **允许读取 PDF** 并保存，agent 可通过 `list_pdfs` 查找共享目录中的 PDF，通过 `read_pdf` 读取单页或一组页码（`pages`，最多 12 页），用 `search_pdf` 按词查找页码和摘录。本机解析单个 32 MiB 以内的文件，扫描页需要已有 OCR 文本层。
 

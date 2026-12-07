@@ -530,11 +530,12 @@ export default class editingToolbarPlugin extends Plugin {
         this.handleeditingToolbar();
       }, 100);
 
-      window.setTimeout(() => {
-        if (this.running && shouldShowAIFeatures()) {
-          void this.aiManager.maybeShowAIOnboarding();
-        }
-      }, 1200);
+      // In the unified settings, consent is requested when the user enables AI editing.
+      if (!this.openHostedSettings) {
+        window.setTimeout(() => {
+          if (this.running && shouldShowAIFeatures()) void this.aiManager.maybeShowAIOnboarding();
+        }, 1200);
+      }
     });
     onWorkspaceDocument(this, doc => {
       const events = new Component();

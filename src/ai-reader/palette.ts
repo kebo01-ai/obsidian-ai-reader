@@ -1,6 +1,7 @@
+import { ui } from "./ui-language";
 import { App, Plugin, Setting } from "obsidian";
 
-const palettes = { graphite: "石墨灰", accent: "跟随 Obsidian 强调色", indigo: "墨水蓝", amber: "琥珀棕", jade: "青玉绿（原配色）" };
+const palettes = { graphite: ui("石墨灰", "Graphite"), accent: ui("跟随 Obsidian 强调色", "Obsidian accent"), indigo: ui("墨水蓝", "Ink blue"), amber: ui("琥珀棕", "Amber"), jade: ui("青玉绿（原配色）", "Jade (original)") };
 const key = "ai-reader:palette";
 
 function legacyKey(app: App) {
@@ -31,8 +32,8 @@ export function registerWorkbenchPalette(plugin: Plugin) {
 }
 
 export function addPaletteSetting(parent: HTMLElement, app: App) {
-  new Setting(parent).setName("工作台配色")
-    .setDesc("调整手绘书、首页和活动图表。使用 Reading Atlas 时，窗口和侧栏也会跟随。")
+  new Setting(parent).setName(ui("工作台配色", "Workbench palette"))
+    .setDesc(ui("调整手绘书、首页和活动图表。使用 Reading Atlas 时，窗口和侧栏也会跟随。", "Colors for the illustrated book, homepage and activity charts. Reading Atlas also applies them to the window and sidebar."))
     .addDropdown(dropdown => dropdown.addOptions(palettes).setValue(selected(app)).onChange(value => {
       if (app.saveLocalStorage) app.saveLocalStorage(key, value);
       else localStorage.setItem(legacyKey(app), value);

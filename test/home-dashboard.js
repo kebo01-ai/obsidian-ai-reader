@@ -87,7 +87,14 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
       assert.equal((await probeMcp(base+route,new AbortController().signal)).state,"ready");
       assert.deepEqual(seen,[["POST","initialize",undefined],["POST","notifications/initialized","test"],["DELETE",undefined,"test"]]);
     }
-    assert.equal((await probeMcp(base+"/auth",new AbortController().signal)).state,"auth");
+    for (const [locale, phrase] of [["en-US", "Access denied"], ["zh-CN", "访问受限"]]) {
+      globalThis.fixtureUILanguage = locale;
+      try {
+        const response = await probeMcp(base+"/auth",new AbortController().signal);
+        assert.equal(response.state, "auth");
+        assert.ok(response.text.includes(phrase));
+      } finally { delete globalThis.fixtureUILanguage; }
+    }
     assert.equal((await probeMcp(base+"/other",new AbortController().signal)).state,"error");
     const cancel=new AbortController();
     const check=probeMcp(base+"/slow",cancel.signal);cancel.abort();assert.equal((await check).state,"error");

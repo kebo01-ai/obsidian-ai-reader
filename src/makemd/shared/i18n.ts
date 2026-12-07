@@ -1,17 +1,11 @@
 import { en } from "./en";
 
 class I18nLoader {
-  private strings: Record<string, any>;
+  private base = en;
   private overrides: Record<string, any> = {};
 
-  constructor() {
-    this.strings = this.loadDefaultStrings();
-  }
-
-  private loadDefaultStrings() {
-    return {
-    en: en
-    };
+  public setSettingsLanguage(settings: Partial<typeof en.settings>) {
+    this.base = {...en, settings: {...en.settings, ...settings}};
   }
 
   public getStrings() {
@@ -36,7 +30,7 @@ class I18nLoader {
       return result;
     };
     
-    return applyOverrides(this.strings.en, this.overrides);
+    return applyOverrides(this.base, this.overrides);
   }
 
   public loadCustomStrings(customStrings: Record<string, any>): void {

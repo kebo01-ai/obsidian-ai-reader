@@ -1,4 +1,4 @@
-import { addPaletteSetting } from "../../../ai-reader/palette";
+import { ui } from "../../../ai-reader/ui-language";
 import { MakeBasicsSettingsTab } from "basics/ui/SettingsPanel";
 import { App, PluginSettingTab, Setting } from "obsidian";
 import t from "shared/i18n";
@@ -24,10 +24,11 @@ export class MakeMDPluginSettingsTab extends PluginSettingTab {
   name: string;
   icon = "panels-top-left";
   plugin: MakeMDPlugin;
+  private category = "general";
 
   constructor(app: App, plugin: MakeMDPlugin) {
     super(app, plugin);
-    this.name = plugin.manifest.name + " · 工作空间";
+    this.name = plugin.manifest.name + ui(" · 工作空间", " · Workspace");
     this.plugin = plugin;
   }
 
@@ -43,11 +44,9 @@ export class MakeMDPluginSettingsTab extends PluginSettingTab {
     const { containerEl } = this;
 
     const settings : {
-      categories: string[],
       subCategories: Record<string, string[]>,
       settings: SettingObject[]
     } = {
-      categories: ['general', 'navigator',  'space', 'notes', 'performance', 'advanced'],
       subCategories: {
         general: ['label', 'tags'],
         navigator: ['appearance', 'interaction', 'advanced'],
@@ -406,7 +405,6 @@ export class MakeMDPluginSettingsTab extends PluginSettingTab {
       }
       
     containerEl.innerHTML = "";
-    addPaletteSetting(containerEl, this.app);
     const sectionKeys = t.settings.sections as unknown as Record<string, string>;
     const insertSetting = (containerEl: HTMLElement, setting: SettingObject) => {
       const localizationKeys = t.settings as unknown as Record<keyof MakeMDSettings, {
@@ -488,29 +486,31 @@ export class MakeMDPluginSettingsTab extends PluginSettingTab {
     }
   }
 
-    settings.categories.forEach((category) => {
-      containerEl.createEl("h1", { text: sectionKeys[category] });
-      settings.settings.forEach((setting) => {
-        if (setting.category === category && !setting.subCategory) {
-          insertSetting(containerEl, setting);
-        }
-      });
-      settings.subCategories[category].forEach((subCategory) => {
-        const subCategoryItems = settings.settings.filter((setting) => setting.category === category && setting.subCategory === subCategory);
-        if (subCategoryItems.length > 0) {
-          containerEl.createEl("h2", { text: sectionKeys[subCategory] });
-        }
-        subCategoryItems.forEach((setting) => {
-            insertSetting(containerEl, setting);
-        });
-      });
-    });
-
-    if (this.plugin.superstate.settings.basics) {
-      containerEl.createEl("h1", { text: "Basics Settings" });
-    const basicsSettings = new MakeBasicsSettingsTab(this.app, this.plugin.basics);
-    basicsSettings.display(containerEl);
+    const categories = [
+      ["general", ui("空间功能", "Space features")], ["navigator", ui("侧栏与导航", "Sidebar and navigation")], ["space", ui("空间视图", "Space views")],
+      ["notes", ui("笔记与文件夹", "Notes and folders")], ["performance", ui("性能", "Performance")], ["advanced", ui("高级", "Advanced")],
+    ];
+    if (this.plugin.superstate.settings.basics && this.plugin.basics) categories.push(["basics", ui("编辑器增强", "Editor extensions")]);
+    if (!categories.some(([id]) => id === this.category)) this.category = "general";
+    const select = containerEl.createEl("select", {cls: "dropdown air-settings-category", attr: {"aria-label": ui("工作空间分类", "Workspace category")}});
+    for (const [id, label] of categories) select.createEl("option", {value: id, text: label});
+    select.value = this.category;
+    select.onchange = () => {
+      this.category = select.value;
+      this.display();
+      containerEl.querySelector<HTMLSelectElement>(".air-settings-category")?.focus();
+    };
+    const body = containerEl.createDiv("air-settings-rows");
+    if (this.category === "basics") {
+      new MakeBasicsSettingsTab(this.app, this.plugin.basics).display(body);
+      return;
     }
-
+    const items = settings.settings.filter(item => item.category === this.category);
+    for (const item of items.filter(item => !item.subCategory)) insertSetting(body, item);
+    for (const sub of settings.subCategories[this.category]) {
+      const group = items.filter(item => item.subCategory === sub);
+      if (group.length) body.createEl("h3", {text: sectionKeys[sub] || sub});
+      for (const item of group) insertSetting(body, item);
+    }
   }
-  }
+}

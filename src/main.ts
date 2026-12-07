@@ -43,6 +43,8 @@ import { FileLinkView, LINK_VIEW_TYPE } from "adapters/obsidian/ui/editors/markd
 import { ContextExplorerLeafView, FILE_CONTEXT_VIEW_TYPE } from "adapters/obsidian/ui/explorer/ContextExplorerLeafView";
 
 
+import { chineseUI } from "./ai-reader/ui-language";
+import { workspaceSettingsZh } from "./makemd/shared/settings-zh";
 import i18n, { i18nLoader } from "shared/i18n";
 
 import {
@@ -628,6 +630,7 @@ public basics: MakeBasicsPlugin;
   };
 
   async onload() {
+    i18nLoader.setSettingsLanguage(chineseUI() ? workspaceSettingsZh : {});
     const start = Date.now();
     this.vaultMcp = new VaultMcp(this.app);
     this.addCommand({id:"manage-mcp", name:"配置 MCP Server", callback:() => this.openMcpSettings()});
