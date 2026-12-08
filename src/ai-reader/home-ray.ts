@@ -5,10 +5,11 @@ import { isIP } from 'net';
 
 type Connection = {dashboard: string; join: string};
 
-function address(value: string) {
+function address(value: string, httpsOnly = false) {
   const url = new URL(value.trim());
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw Error('请填写不含凭据、查询参数或片段的 HTTP(S) 地址');
+  const protocols = httpsOnly ? ['https:'] : ['http:', 'https:'];
+  if (!protocols.includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw Error(httpsOnly ? '入群脚本地址必须使用不含凭据与参数的 HTTPS 地址' : '请填写不含凭据、查询参数或片段的 HTTP(S) 地址');
   }
   return url.href;
 }
@@ -18,7 +19,8 @@ export function raySettings(source: string): Connection {
   for (const line of source.trim().split(/\r?\n/).slice(1).filter(line => line.trim())) {
     const match = /^(dashboard|join):\s*(.+)$/.exec(line.trim());
     if (!match) throw Error('Ray 配置仅支持 dashboard 和 join 地址');
-    settings[match[1] as keyof Connection] = address(match[2]);
+    const key = match[1] as keyof Connection;
+    settings[key] = address(match[2], key === 'join');
   }
   return settings;
 }
@@ -120,7 +122,7 @@ class RaySettingsModal extends Modal {
       save.disabled = true;
       try {
         const source = ['ray', 'dashboard: ' + address(dashboard.value)];
-        if (join.value.trim()) source.push('join: ' + address(join.value));
+        if (join.value.trim()) source.push('join: ' + address(join.value, true));
         await this.save(source.join('\n'));
         this.close();
       } catch (e) { error.setText(e.message); } finally { save.disabled = false; }
@@ -145,7 +147,10 @@ export class HomeRay extends MarkdownRenderChild {
     let config: Connection = {dashboard:'', join:''};
     try { config = raySettings(this.source); } catch (e) { status.setText(e.message); }
     configure.onclick = async () => {
+      if (configure.disabled) return;
+      configure.disabled = true;
       try { new RaySettingsModal(this.app, config, await this.prepare()).open(); } catch (e) { new Notice(e.message); }
+      finally { configure.disabled = false; }
     };
     if (!config.dashboard) {
       if (!status.textContent) status.setText('配置 Dashboard 地址以连接集群');

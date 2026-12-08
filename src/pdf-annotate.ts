@@ -1,7 +1,7 @@
 import type { TFile, Vault } from "obsidian";
 import { randomUUID } from "crypto";
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFSignature, PDFString } from "pdf-lib";
-import { ApplyItem, colorForCategory } from "./annotate";
+import { ApplyItem, colorForCategory, HILITE_COLOR } from "./annotate";
 import type { AppliedAnnotation } from "./types";
 import { pdfDigest } from "./pdf";
 
@@ -25,7 +25,7 @@ function annotationText(annot: PDFDict, key: PDFName): string {
 export function addPdfAnnotations(doc: PDFDocument, items: ApplyItem[]): AppliedAnnotation[] {
   const applied: AppliedAnnotation[] = [];
   for (const { block, category, color = colorForCategory(category), comment = "" } of items) {
-    if (!block.page || !block.pdfQuads?.length) throw new Error("找不到这段文字在 PDF 上的位置。");
+    if (!block.page || block.page < 1 || block.page > doc.getPageCount() || !block.pdfQuads?.length) throw new Error("找不到这段文字在 PDF 上的位置。");
     const page = doc.getPage(block.page - 1);
     const coords = block.pdfQuads.flat();
     const note = comment.trim();
@@ -39,19 +39,24 @@ export function addPdfAnnotations(doc: PDFDocument, items: ApplyItem[]): Applied
     });
     if (existing) continue;
 
-    const xs = coords.filter((_, i) => i % 2 === 0);
-    const ys = coords.filter((_, i) => i % 2 === 1);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < coords.length; i += 2) {
+      const x = coords[i], y = coords[i + 1];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
     const uid = PREFIX + randomUUID();
-    const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255);
+    const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : HILITE_COLOR;
+    const rgb = [1, 3, 5].map((i) => parseInt(safeColor.slice(i, i + 2), 16) / 255);
     const dict = doc.context.obj({
       Type: "Annot", Subtype: "Highlight", P: page.ref, F: 4,
-      Rect: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+      Rect: [minX, minY, maxX, maxY],
       QuadPoints: coords, C: rgb,
       NM: PDFHexString.fromText(uid), T: PDFHexString.fromText("AI Reader"),
       Contents: PDFHexString.fromText(note), M: PDFString.fromDate(new Date()),
     });
     page.node.addAnnot(doc.context.register(dict));
-    applied.push({ uid, blockId: block.id, category: category ?? null, comment: note, color, pageLabel: block.pageLabel });
+    applied.push({ uid, blockId: block.id, category: category ?? null, comment: note, color: safeColor, pageLabel: block.pageLabel });
   }
   return applied;
 }
@@ -120,7 +125,11 @@ export class PdfAnnotator {
       if (file.path !== path || !sameRevision(await this.vault.adapter.stat(path), before)) {
         throw new Error("PDF 在写入前已变化，请重新打开后重试。");
       }
-      await this.vault.modifyBinary(file, Uint8Array.from(output).buffer);
+      const buffer = output.byteOffset === 0 && output.byteLength === output.buffer.byteLength
+        ? output.buffer as ArrayBuffer
+        : output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength) as ArrayBuffer;
+      await this.vault.modifyBinary(file, buffer);
+      if (geometry.size >= 50) geometry.delete(geometry.values().next().value!);
       geometry.add(digest);
       this.revisions.set(file, { geometry, after: pdfDigest(output) });
       return result;

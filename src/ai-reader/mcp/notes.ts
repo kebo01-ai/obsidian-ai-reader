@@ -157,8 +157,7 @@ export class SharedNotes {
     const end = Math.min(cursor + 32, matches.length);
     const paths: string[] = [];
     for (const path of matches.slice(cursor, end)) {
-      const full = resolve(this.base, path);
-      if (await realpath(full).catch(() => '') === full) paths.push(path);
+      if (await this.accessible(path)) paths.push(path);
     }
     if (!this.allowed()) throw Error('Access revoked');
     return {paths, nextCursor: end < matches.length ? end : null};
@@ -173,8 +172,11 @@ export class SharedNotes {
       const result = await action(doc.numPages, async number => {
         if (!this.allowed()) throw Error('Access revoked');
         if (number > doc.numPages) throw Error('Page out of range. Total pages: ' + doc.numPages);
-        const content = await (await doc.getPage(number)).getTextContent();
-        return content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('').trim();
+        const pdfPage = await doc.getPage(number);
+        try {
+          const content = await pdfPage.getTextContent();
+          return content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('').trim();
+        } finally { pdfPage.cleanup?.(); }
       });
       if (!this.allowed()) throw Error('Access revoked');
       return result;
@@ -402,6 +404,8 @@ export class SharedNotes {
       checkVersion(text, etag);
       if (!this.allowed()) throw Error('Access revoked');
       if (dryRun) return {path,etag,dry_run:true,action:'move_to_trash',diff:preview(text,'')};
+      // Re-check version immediately before trashing to narrow TOCTOU window.
+      checkVersion(await this.read(path), etag);
       await this.app.vault.adapter.trashLocal(path);
       return {path, trashed:true};
     });

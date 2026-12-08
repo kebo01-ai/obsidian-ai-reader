@@ -142,7 +142,7 @@ export function pdfSelectionMarkup(view: FileView, range: Range) {
   const pdf = viewer?.pdfDocument;
   const file = view.file;
   if (!pdf || !file || !view.containerEl.contains(range.commonAncestorContainer)) throw Error("PDF 选区已变化，请重新选文。");
-  const pageAt = (node: Node) => Number(node.parentElement?.closest<HTMLElement>(".page[data-page-number]")?.dataset.pageNumber);
+  const pageAt = (node: Node) => Number((node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".page[data-page-number]")?.dataset.pageNumber);
   const first = pageAt(range.startContainer), last = pageAt(range.endContainer);
   if (!first || !last || first > last) throw Error("无法定位选区所在页。");
   const blocks: Block[] = [];

@@ -16,6 +16,7 @@ import type { PdfSource } from "./pdf-annotate";
 import { isPdfView, extractPdfBlocks, extractStoredPdf, pdfGoToPage } from "./pdf";
 import { saveConversationToNote } from "./notes";
 import { webSearch, webFetch } from "./websearch";
+import { assertSafePublicUrl } from "./net";
 
 export const VIEW_TYPE = "ai-reader-view";
 const HISTORY_PAGE_SIZE = 24;
@@ -570,7 +571,7 @@ export class AIReaderView extends ItemView {
       if (!earlier) this.msgsEl.prepend(more);
       more.textContent = "显示更早的 " + Math.min(start, HISTORY_PAGE_SIZE) + " 条消息";
       more.onclick = async () => {
-        if (more.disabled || this.closed || this.sourceEpoch !== epoch) return;
+        if (more.disabled || this.streaming || this.closed || this.sourceEpoch !== epoch) return;
         more.disabled = true;
         this.followLatest = false;
         this.jumpEl.hidden = false;
@@ -793,7 +794,7 @@ export class AIReaderView extends ItemView {
         if (ua.length) prepend("【用户在笔记中的高亮与批注】\n" + ua.join("\n"));
         else this.setStatus("这篇笔记还没有你的高亮/批注。", "muted");
       }
-      if (opts.withFigures) { this.setStatus("正在识读图表…", "busy"); try { const fd = await this.figureDigest(2, source, stopped); if (fd) prepend(fd); } catch (e) {} }
+      if (opts.withFigures) { this.setStatus("正在识读图表…", "busy"); try { const fd = await this.figureDigest(2, source, stopped, controller.signal); if (fd) prepend(fd); } catch (e) {} }
       ensureCurrent();
       const remaining = budget - extra.length;
       const ctx = extra + (opts.broad ? buildContextBounded(blocks, remaining) : buildRetrievedContext(blocks, text, remaining));
@@ -831,7 +832,7 @@ export class AIReaderView extends ItemView {
         }, stopped, meta, controller.signal).finally(() => preview.dispose());
         ensureCurrent();
         if (res.calls && res.calls.length && !this.cancel) {
-          tc ??= this.buildToolCtx(source, blocks);
+          tc ??= this.buildToolCtx(source, blocks, false, controller.signal);
           this.plugin.llm.pushAssistantToolTurn(fmt, messages, { text: res.text, calls: res.calls });
           trace ??= this.createToolTrace(bubble, blocks, digest);
           if (res.text?.trim()) {
@@ -889,9 +890,12 @@ export class AIReaderView extends ItemView {
       } else {
         const answer = response(partial, this.cancel ? "stopped" : "failed", this.cancel ? undefined : String(e.message || e));
         commit(answer);
-        this.releaseRenders(bubble);
+        const targetEl = bubble.querySelector(".air-trace")
+          ? (bubble.querySelector<HTMLElement>(".air-answer:last-of-type") ?? bubble.createDiv("air-answer"))
+          : bubble;
+        this.releaseRenders(targetEl);
         this.addActions(msg, partial, text, source, answer);
-        await this.renderInto(bubble, partial, source, answer);
+        await this.renderInto(targetEl, partial, source, answer);
         if (!current()) return;
         this.setStatus("");
       }
@@ -917,7 +921,7 @@ export class AIReaderView extends ItemView {
   }
 
   // --------------------------------------------------------------- tool ctx
-  private buildToolCtx(source: SourceDoc, blocks: Block[], allowWrite = false): ToolCtx {
+  private buildToolCtx(source: SourceDoc, blocks: Block[], allowWrite = false, signal?: AbortSignal): ToolCtx {
     const byId = indexBlocks(blocks);
     return {
       sections: buildSections(blocks), byId, blocks,
@@ -929,13 +933,13 @@ export class AIReaderView extends ItemView {
         return result ?? null;
       } : undefined,
       viewFigure: async (block) => {
-        const uri = await this.figureDataURI(block, source);
+        const uri = await this.figureDataURI(block, source, signal);
         const vm = this.plugin.llm.buildVisionMessages(this.plugin.llm.fmt(), this.lang(), "请详细描述这张" + figKind(block.type) + "展示的内容、坐标轴/变量、关键趋势与结论。", uri);
-        return await this.plugin.llm.callLLM(vm);
+        return await this.plugin.llm.callLLM(vm, signal);
       },
       serper: !!(this.plugin.settings.serperKey || "").trim(),
-      webSearch: (q, num) => webSearch(this.plugin.settings.serperKey, q, num),
-      webFetch: (url) => webFetch(url),
+      webSearch: (q, num) => webSearch(this.plugin.settings.serperKey, q, num, signal),
+      webFetch: (url) => webFetch(url, signal),
     };
   }
   private serperOn(): boolean { return !!(this.plugin.settings.serperKey || "").trim(); }
@@ -1023,7 +1027,7 @@ export class AIReaderView extends ItemView {
       if (controller.signal.aborted) return;
       const blocks = await this.ensureBlocks(source);
       if (controller.signal.aborted) return;
-      const ctx = this.buildToolCtx(source, blocks, true);
+      const ctx = this.buildToolCtx(source, blocks, true, controller.signal);
       const trace = this.createToolTrace(bubble, blocks, source.pdfDigest);
       this.setStatus("正在阅读并标注…", "busy");
       await executeAnnotationRun(run, ctx, this.plugin.llm, {
@@ -1094,8 +1098,16 @@ export class AIReaderView extends ItemView {
           const applied = await this.applyAnnotations(source, items);
           if (!applied.length) throw new Error("没有新增标注，原文可能已标注或发生变化。");
           // Preserve the original evidence ID even when a paragraph moved.
-          const originals = new Map(items.map((it, i) => [it.block.id, run.applied[i].blockId]));
-          run.applied = applied.map(a => ({...a, blockId: originals.get(a.blockId)!}));
+          const originals = new Map<number, number[]>();
+          items.forEach((it, i) => {
+            const list = originals.get(it.block.id) ?? [];
+            list.push(run.applied[i].blockId);
+            originals.set(it.block.id, list);
+          });
+          run.applied = applied.map(a => {
+            const list = originals.get(a.blockId);
+            return {...a, blockId: list?.shift() ?? a.blockId};
+          });
           run.undone = false;
         } else {
           const ids = run.applied.map(a => a.uid);
@@ -1105,8 +1117,10 @@ export class AIReaderView extends ItemView {
         }
         if (run.status === "running") run.status = "interrupted";
         message.content = annotationSummary(run);
-        button.setText(run.undone ? "重做本次标注" : "撤销本次标注");
-        bubble.querySelector<HTMLElement>(".air-agent-sum")?.setText(message.content);
+        if (!this.closed && this.sourceEpoch === epoch) {
+          button.setText(run.undone ? "重做本次标注" : "撤销本次标注");
+          bubble.querySelector<HTMLElement>(".air-agent-sum")?.setText(message.content);
+        }
         const history = this.plugin.chatStore.get(conversation.id);
         if (history?.includes(message)) await this.persistHistory(conversation, history);
       } catch (e) { new Notice(String(e.message || e)); }
@@ -1118,7 +1132,7 @@ export class AIReaderView extends ItemView {
   private bindAnnotationActions(source: SourceDoc, evidence: CitationEvidence | undefined,
     suggestions: Map<number, AnnotationSuggestion>, buttons: Map<number, HTMLButtonElement>,
     row: HTMLElement | null, navigate: (block: Block) => void, references: ReadonlyMap<number, Block>) {
-    const pending = new Set(suggestions.keys());
+    const pending = new Set(buttons.keys());
     const bulk = row?.createEl("button", {cls: "air-action"});
     let busy = false;
     const refresh = () => {
@@ -1257,27 +1271,41 @@ export class AIReaderView extends ItemView {
   }
 
   // --------------------------------------------------------- figure vision
-  private async figureDataURI(block: Block, source = this.source): Promise<string> {
+  private async figureDataURI(block: Block, source = this.source, signal?: AbortSignal): Promise<string> {
     if (!source) throw new Error("无文档");
     if (source.kind !== "md" || !block.src) throw new Error("该块不是可识读的图片。");
+    const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
     let src = block.src;
     if (/^https?:\/\//i.test(src)) {
+      await assertSafePublicUrl(src);
       if (this.plugin.llm.fmt() !== "anthropic") return src;
-      const response = await requestUrl({ url: src, method: "GET" });
-      if (response.status < 200 || response.status >= 300) throw new Error("图片下载失败：HTTP " + response.status);
-      const contentType = (response.headers["content-type"] || "image/png").split(";", 1)[0].toLowerCase();
-      if (!contentType.startsWith("image/")) throw new Error("链接没有返回图片。");
-      return "data:" + contentType + ";base64," + arrayBufferToBase64(response.arrayBuffer);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      try {
+        const req = requestUrl({ url: src, method: "GET", throw: false });
+        const guards: Promise<never>[] = [new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("图片下载超时")), 15000); })];
+        if (signal) guards.push(new Promise((_, rej) => { onAbort = () => rej(new Error("已停止")); signal.addEventListener("abort", onAbort, { once: true }); }));
+        const response = await Promise.race([req, ...guards]);
+        if (response.status < 200 || response.status >= 300) throw new Error("图片下载失败：HTTP " + response.status);
+        const contentType = (response.headers["content-type"] || "image/png").split(";", 1)[0].toLowerCase();
+        if (!contentType.startsWith("image/")) throw new Error("链接没有返回图片。");
+        if (response.arrayBuffer.byteLength > MAX_IMAGE_BYTES) throw new Error("图片超过 10 MB 限制。");
+        return "data:" + contentType + ";base64," + arrayBufferToBase64(response.arrayBuffer);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      }
     }
     const dest = this.app.metadataCache.getFirstLinkpathDest(src, source.path);
     if (!dest) throw new Error("找不到图片：" + src);
     const buf = await this.app.vault.readBinary(dest);
+    if (buf.byteLength > MAX_IMAGE_BYTES) throw new Error("图片超过 10 MB 限制。");
     const b64 = arrayBufferToBase64(buf);
     const ext = (dest.extension || "png").toLowerCase();
     const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "image/png";
     return "data:" + mime + ";base64," + b64;
   }
-  private async figureDigest(maxFigs: number, source: SourceDoc, stopped: () => boolean): Promise<string> {
+  private async figureDigest(maxFigs: number, source: SourceDoc, stopped: () => boolean, signal?: AbortSignal): Promise<string> {
     const blocks = source.blocks || [];
     const figs = blocks.filter((b) => (b.type === "image") && b.src).slice(0, maxFigs);
     if (!figs.length) return "";
@@ -1285,10 +1313,10 @@ export class AIReaderView extends ItemView {
     for (const b of figs) {
       try {
         if (stopped()) break;
-        const uri = await this.figureDataURI(b, source);
+        const uri = await this.figureDataURI(b, source, signal);
         if (stopped()) break;
         const vm = this.plugin.llm.buildVisionMessages(this.plugin.llm.fmt(), this.lang(), "一句话说明这张图展示了什么、关键结论。", uri);
-        const ans = await this.plugin.llm.callLLM(vm);
+        const ans = await this.plugin.llm.callLLM(vm, signal);
         out.push("[B" + b.id + " " + locLabel(b) + "] 图：" + (ans || "").trim().replace(/\s+/g, " "));
       } catch (e) {}
     }
@@ -1296,34 +1324,44 @@ export class AIReaderView extends ItemView {
   }
   private async explainFigure(block: Block) {
     if (this.streaming || this.restoring || this.historyFailed || !this.requireKey()) return;
-    const source = this.source;
-    if (!source) return;
+    const source = this.source, item = this.session;
+    if (!source || !item) return;
     if (block.type === "table" || block.type === "math") {
       await this.send(`请用 view_figure 读取 [B${block.id}]（${locLabel(block)}）的${figKind(block.type)}原文，结合上下文解释其含义和结论。`);
       return;
     }
+    const epoch = this.sourceEpoch;
+    const current = () => !this.closed && this.sourceEpoch === epoch && this.session === item;
+    const controller = this.controller = new AbortController();
+    this.interruptTurn = () => controller.abort();
     this.streaming = true; this.cancel = false; this.updateSendButton();
+    this.plugin.chatStore.retain(item.id);
     this.appendUser("看图解释 " + locLabel(block));
     const { msg, bubble } = this.appendAssistant();
     bubble.setText("正在识图…");
     try {
-      const uri = await this.figureDataURI(block, source);
-      if (this.source !== source || this.cancel) throw new Error("已停止");
+      const uri = await this.figureDataURI(block, source, controller.signal);
+      if (!current() || this.cancel) throw new Error("已停止");
       const idx = (source.blocks || []).findIndex((b) => b.id === block.id);
       const around = (source.blocks || []).slice(Math.max(0, idx - 2), idx + 3).map((b) => b.text.slice(0, 1200)).join("\n");
       const vm = this.plugin.llm.buildVisionMessages(this.plugin.llm.fmt(), this.lang(), "请结合语境解读这张" + figKind(block.type) + "：展示了什么、关键结论。附近文字：\n" + around, uri);
-      const ans = await this.plugin.llm.callLLM(vm);
-      if (this.source !== source) return;
+      const ans = await this.plugin.llm.callLLM(vm, controller.signal);
+      if (!current()) return;
       if (this.cancel) throw new Error("已停止");
-      bubble.empty(); await this.renderInto(bubble, ans, source);
-      if (this.source !== source) return;
-      this.addActions(msg, ans, null, source);
-      const hist = this.plugin.chatStore.get(this.session!.id) || [];
-      hist.push({ role: "user", content: "看图解释 " + locLabel(block) }); hist.push({ role: "assistant", content: ans });
-      this.plugin.chatStore.set(this.session!.id, hist);
-      void this.saveHistory(hist);
-    } catch (e: any) { if (this.source === source) bubble.setText(this.cancel ? "已停止。" : "看图失败：" + (e.message || e)); }
-    finally { if (this.source === source) { this.streaming = false; this.setStatus(""); this.updateSendButton(); } }
+      const evidence = captureEvidence(ans, source.blocks ?? undefined, source.pdfDigest);
+      const answer: ChatMessage = { role: "assistant", content: ans, ...(evidence ? { evidence } : {}) };
+      bubble.empty(); await this.renderInto(bubble, ans, source, answer);
+      if (!current()) return;
+      this.addActions(msg, ans, null, source, answer);
+      const hist = this.plugin.chatStore.get(item.id) || [];
+      hist.push({ role: "user", content: "看图解释 " + locLabel(block) }, answer);
+      this.plugin.chatStore.set(item.id, hist);
+      await this.persistHistory(item, hist);
+    } catch (e: any) { if (current()) bubble.setText(this.cancel ? "已停止。" : "看图失败：" + (e.message || e)); }
+    finally {
+      this.plugin.chatStore.release(item.id);
+      if (current()) { this.interruptTurn = undefined; this.controller = undefined; this.streaming = false; this.setStatus(""); this.updateSendButton(); }
+    }
   }
 
   // --------------------------------------------------------------- model menu
@@ -1341,12 +1379,14 @@ export class AIReaderView extends ItemView {
     this.modelMenu = menu;
     this.modelPillEl.setAttr("aria-expanded", "true");
     this.populateModels(listWrap);
+    const doc = menu.ownerDocument;
     const onDoc = (ev: MouseEvent) => { if (this.modelMenu && !this.modelMenu.contains(ev.target as Node) && ev.target !== this.modelPillEl) this.closeModelMenu(); };
     (this.modelMenu as any)._onDoc = onDoc;
-    menu.ownerDocument.addEventListener("click", onDoc);
+    (this.modelMenu as any)._doc = doc;
+    doc.addEventListener("click", onDoc);
     menu.querySelector("button")?.focus();
   }
-  private closeModelMenu() { if (this.modelMenu) { const od = (this.modelMenu as any)._onDoc; if (od) this.modelMenu.ownerDocument.removeEventListener("click", od); this.modelMenu.remove(); this.modelMenu = null; this.modelPillEl.setAttr("aria-expanded", "false"); } }
+  private closeModelMenu() { if (this.modelMenu) { const od = (this.modelMenu as any)._onDoc; const doc: Document = (this.modelMenu as any)._doc || this.modelMenu.ownerDocument; if (od) doc.removeEventListener("click", od); this.modelMenu.remove(); this.modelMenu = null; this.modelPillEl.setAttr("aria-expanded", "false"); } }
   private async populateModels(wrap: HTMLElement) {
     const render = (ids: string[]) => {
       wrap.empty(); const cur = this.plugin.settings.model;

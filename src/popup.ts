@@ -207,7 +207,7 @@ class SelectionPopup {
         if (!lastResult) return;
         try {
           if (md.view.file !== file || md.editor.getRange(from, to) !== selection) { write.setText("原选区已变化"); return; }
-          const esc = lastResult.replace(/\n+/g, " ").replace(/%%/g, "%");
+          const esc = lastResult.replace(/\r?\n+/g, " ").replace(/%/g, "％");
           const selected = escapeHtml(selection);
           const id = Math.random().toString(36).slice(2, 8);
           md.editor.replaceRange('<mark class="air-hl" data-air="' + id + '" style="background:#ffd400;color:inherit">' + selected + "</mark>%%air:" + id + " AI 解释：" + esc + "%%", from, to);

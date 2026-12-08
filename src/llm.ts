@@ -2,7 +2,7 @@
  * Supports OpenAI chat/completions, OpenAI responses, and Anthropic messages.
  * Transport goes through net.ts (requestUrl for JSON, Node https for streaming). */
 import { AIReaderSettings, ApiFormat, ChatMessage, ToolCall } from "./types";
-import { httpText, httpStreamLines } from "./net";
+import { httpText, httpStreamLines, isPrivateIP } from "./net";
 
 export interface UsageMeta { inTok?: number; outTok?: number; ctxChars?: number; finishReason?: string; }
 export interface StreamResult { text: string; calls: ToolCall[]; }
@@ -17,12 +17,17 @@ export class LLM {
     return (["chat", "responses", "anthropic"] as string[]).includes(f) ? f : "chat";
   }
 
-  // bare host -> append /v1; upgrade remote http -> https (keep localhost http).
+  // bare host -> append /v1; upgrade remote http -> https (keep localhost/LAN http).
   normBase(): string {
     let b = (this.s().baseURL || "").trim().replace(/\/+$/, "");
     if (!b) return b;
-    const m = b.match(/^http:\/\/([^/]+)/);
-    if (m && !/^(localhost|127\.|0\.0\.0\.0|\[::1\]|\[?::1)/i.test(m[1])) b = b.replace(/^http:\/\//i, "https://");
+    const m = b.match(/^http:\/\/([^/]+)/i);
+    if (m) {
+      const host = m[1].replace(/:\d+$/, "").toLowerCase();
+      if (host !== "localhost" && !host.endsWith(".localhost") && !isPrivateIP(host)) {
+        b = b.replace(/^http:\/\//i, "https://");
+      }
+    }
     if (/^https?:\/\/[^/]+$/.test(b)) b += "/v1";
     return b;
   }
@@ -163,12 +168,16 @@ export class LLM {
       const content: any[] = [];
       if (text) content.push({ type: "text", text });
       for (const c of calls) content.push({ type: "tool_use", id: c.id, name: c.name, input: c.args || {} });
-      messages.push({ role: "assistant", content });
+      if (content.length) messages.push({ role: "assistant", content });
       return;
     }
     if (fmt === "responses") {
       if (text) messages.push({ role: "assistant", content: text });
       for (const c of calls) messages.push({ type: "function_call", call_id: c.id, name: c.name, arguments: JSON.stringify(c.args || {}) } as any);
+      return;
+    }
+    if (!calls.length) {
+      if (text) messages.push({ role: "assistant", content: text });
       return;
     }
     const tool_calls = calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args || {}) } }));
@@ -181,9 +190,9 @@ export class LLM {
   }
 
   // -------- requests --------
-  async callLLM(messages: ChatMessage[]): Promise<string> {
+  async callLLM(messages: ChatMessage[], signal?: AbortSignal): Promise<string> {
     const fmt = this.fmt();
-    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.bodyFor(fmt, messages, false) });
+    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.bodyFor(fmt, messages, false) }, { signal });
     if (!resp.ok) throw this.fail(resp.status, resp.text);
     const data = this.parseOrThrow(resp.text);
     if (data.error) throw new Error(typeof data.error === "string" ? data.error : (data.error.message || JSON.stringify(data.error)));
@@ -225,6 +234,8 @@ export class LLM {
       if (payload === "[DONE]") return;
       let j: any; try { j = JSON.parse(payload); } catch (e) { return; }
       if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+      const reason = j.choices?.[0]?.finish_reason ?? j.delta?.stop_reason ?? j.response?.incomplete_details?.reason;
+      if (reason) meta!.finishReason = ["max_tokens", "max_output_tokens"].includes(reason) ? "length" : reason;
       this.captureUsage(meta!, j);
       const d = this.streamDelta(fmt, j); if (d) { text += d; onDelta(d); }
       this.streamToolDelta(fmt, j, tc);
@@ -233,9 +244,9 @@ export class LLM {
   }
 
   // Non-streaming tool turn (used by the agent loop).
-  async toolTurn(messages: ChatMessage[], tools: any[]): Promise<{ text: string; calls: ToolCall[]; raw: any }> {
+  async toolTurn(messages: ChatMessage[], tools: any[], signal?: AbortSignal): Promise<{ text: string; calls: ToolCall[]; raw: any }> {
     const fmt = this.fmt();
-    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.toolBody(fmt, messages, tools, false) });
+    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.toolBody(fmt, messages, tools, false) }, { signal });
     if (!resp.ok) throw this.fail(resp.status, resp.text);
     const data = this.parseOrThrow(resp.text);
     if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
@@ -247,7 +258,10 @@ export class LLM {
     if (!base) throw new Error("Base URL 未设置");
     const key = this.s().apiKey;
     if (!key) throw new Error("API Key 未设置");
-    const resp = await httpText(base + "/models", { headers: { Authorization: "Bearer " + key, "x-api-key": key, "anthropic-version": "2023-06-01" } });
+    const headers = this.fmt() === "anthropic"
+      ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
+      : { Authorization: "Bearer " + key };
+    const resp = await httpText(base + "/models", { headers }, { timeoutMs: 15000, retries: 0 });
     if (!resp.ok) throw new Error("HTTP " + resp.status + " " + resp.text.slice(0, 160));
     const data = this.parseOrThrow(resp.text);
     const arr = Array.isArray(data.data) ? data.data : (Array.isArray(data) ? data : []);
@@ -260,6 +274,9 @@ export class LLM {
       const match = dataURI.match(/^data:(image\/[a-z0-9.+-]+);base64,(.*)$/i);
       if (!match) throw new Error("Anthropic 图像识读需要可下载的 base64 图片数据。");
       return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image", source: { type: "base64", media_type: match[1].toLowerCase(), data: match[2] } }] }];
+    }
+    if (fmt === "responses") {
+      return [sys, { role: "user", content: [{ type: "input_text", text: prompt }, { type: "input_image", image_url: dataURI }] }];
     }
     return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: dataURI } }] }];
   }

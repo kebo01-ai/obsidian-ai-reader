@@ -27,6 +27,9 @@ function createRelay(deviceKey, tls) {
       pending.set(id, {resolve, timer});
       device.send(JSON.stringify({id, request}), error => { if (error) finish(id, fail(503, 'Vault disconnected')); });
     });
+  }, undefined, token => {
+    if (!device || device.readyState !== WebSocket.OPEN) return fail(503, 'Vault offline');
+    if (!grants.has(digest(token).toString('hex'))) return fail(401, 'Invalid agent credential');
   }));
   function finish(id, result) {
     const entry = pending.get(id);
@@ -37,13 +40,16 @@ function createRelay(deviceKey, tls) {
   }
 
   const sockets = new WebSocketServer({noServer:true, maxPayload:512 * 1024, perMessageDeflate:false});
+  let handshakes = 0;
   server.on('upgrade', (req, socket, head) => {
-    if (req.url !== '/device' || sockets.clients.size >= 8) return socket.destroy();
+    if (req.url !== '/device' || req.headers.origin || handshakes >= 4 || sockets.clients.size >= 8) return socket.destroy();
+    handshakes++;
     sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws));
   });
   sockets.on('connection', ws => {
     const timer = setTimeout(() => ws.terminate(), 4000);
-    let authenticated = false, alive = true;
+    let authenticated = false, alive = true, counted = true;
+    const releaseHandshake = () => { if (counted) { counted = false; handshakes = Math.max(0, handshakes - 1); } };
     ws.on('error', () => ws.terminate());
     ws.on('pong', () => { alive = true; });
     const heartbeat = setInterval(() => {
@@ -59,6 +65,7 @@ function createRelay(deviceKey, tls) {
           if (device) return ws.close(1008, 'Device already connected');
           grants = grantSet(msg.grants);
           authenticated = true;
+          releaseHandshake();
           device = ws;
           clearTimeout(timer);
           ws.send(JSON.stringify({ready:true}));
@@ -72,6 +79,7 @@ function createRelay(deviceKey, tls) {
       } catch { ws.close(1008); }
     });
     ws.on('close', () => {
+      releaseHandshake();
       clearTimeout(timer);
       clearInterval(heartbeat);
       if (device !== ws) return;
@@ -80,7 +88,10 @@ function createRelay(deviceKey, tls) {
       for (const id of pending.keys()) finish(id, fail(503, 'Vault disconnected'));
     });
   });
-  server.on('close', () => sockets.close());
+  server.on('close', () => {
+    for (const id of pending.keys()) finish(id, fail(503, 'Relay shutting down'));
+    sockets.close();
+  });
   return server;
 }
 module.exports = {createRelay};
@@ -90,5 +101,8 @@ if (require.main === module) {
   if (!!TLS_CERT_FILE !== !!TLS_KEY_FILE) throw Error('Set both TLS_CERT_FILE and TLS_KEY_FILE');
   const tls = TLS_CERT_FILE && {cert: readFileSync(TLS_CERT_FILE), key: readFileSync(TLS_KEY_FILE)};
   const key = DEVICE_KEY_FILE ? readFileSync(DEVICE_KEY_FILE, 'utf8').trim() : DEVICE_KEY;
-  createRelay(key, tls).listen(Number(PORT), BIND_HOST, () => console.log('AI-Reader relay listening on port ' + PORT));
+  const srv = createRelay(key, tls).listen(Number(PORT), BIND_HOST, () => console.log('AI-Reader relay listening on port ' + PORT));
+  const shutdown = () => { srv.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }

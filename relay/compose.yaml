@@ -1,6 +1,7 @@
 services:
   relay:
     build: .
+    init: true
     restart: unless-stopped
     environment:
       DEVICE_KEY: ${DEVICE_KEY:?Run install.sh first}

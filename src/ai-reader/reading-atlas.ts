@@ -126,7 +126,7 @@ function renderReadingAtlas(host: HTMLElement, app: App, home: TFile, entries: A
   atlas.setAttribute("aria-label", title);
   atlas.querySelector("title").textContent = title;
   const active = doc.activeElement;
-  const focusPath = host.contains(active) ? active?.getAttribute("href") : undefined;
+  const focusPath = host.contains(active) ? active?.getAttribute("data-path") : undefined;
   const saveFocused = host.contains(active) && active?.classList.contains("air-atlas-save");
   host.empty();
   host.createDiv("air-atlas-plate").append(atlas);
@@ -151,7 +151,7 @@ function renderReadingAtlas(host: HTMLElement, app: App, home: TFile, entries: A
 
   entries.forEach(({file, label, path}, index) => {
     const y = 46 + index * 47;
-    const link = element(atlas, "a", {class: "air-recent-row", href: path, "aria-label": label});
+    const link = element(atlas, "a", {class: "air-recent-row", href: "#", "data-path": path, "aria-label": label});
     element(link, "title", {}, path);
     element(link, "path", {class: "air-atlas-route", d: `M190 81 C208 81 202 ${y} 230 ${y}`, fill: "none",
       stroke: accent, "stroke-width": "1.15", "stroke-dasharray": index === 0 ? "none" : "2.5 3"});
@@ -164,7 +164,7 @@ function renderReadingAtlas(host: HTMLElement, app: App, home: TFile, entries: A
     const subtitle = folder ? format + " · " + folder : format;
     element(link, "text", {x:"241", y:String(y+20), fill:detail, "font-size":"11", "data-format":format},
       fitLabel(subtitle, ctx, 235, "11px system-ui"));
-    const compactLink = compact.createEl("a", {cls: "air-atlas-compact-link", attr: {href: path, title: path}});
+    const compactLink = compact.createEl("a", {cls: "air-atlas-compact-link", attr: {href: "#", "data-path": path, title: path}});
     compactLink.createSpan({text: label});
     compactLink.createEl("small", {text: subtitle});
     const open = (ev: MouseEvent) => {

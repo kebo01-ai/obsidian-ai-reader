@@ -102,7 +102,12 @@ function renderShortcuts(el: HTMLElement, source: string, app: App, file: TFile,
   } catch (error) {
     nav.createSpan({text: error.message});
   }
-  iconButton(nav, "sliders-horizontal", "管理置顶网址").onclick = () => managePins(app, file, {source, el, ctx});
+  const editPins = iconButton(nav, "sliders-horizontal", "管理置顶网址");
+  editPins.onclick = async () => {
+    if (editPins.disabled) return;
+    editPins.disabled = true;
+    try { await managePins(app, file, {source, el, ctx}); } finally { editPins.disabled = false; }
+  };
 }
 
 class EndpointModal extends Modal {

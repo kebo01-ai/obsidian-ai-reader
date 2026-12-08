@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 umask 077
 if [ -f .env ]; then
-  domain=$(sed -n 's/^DOMAIN=//p' .env)
+  domain=$(sed -n 's/^DOMAIN=//p' .env | tr -d '\r' | head -n 1)
 else
   domain=${1:-}
 fi

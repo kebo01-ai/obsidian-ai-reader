@@ -310,21 +310,25 @@ export class HomeActivity extends MarkdownRenderChild {
     e.preventDefault();
     e.stopPropagation();
     this.setTabDay(Math.min(end, Math.max(this.start, next)));
-    this.cells.get(this.tabDay).focus();
+    this.cells.get(this.tabDay)?.focus();
   }
 
   private setTabDay(day: number) {
+    const cell = this.cells.get(day);
+    if (!cell) return;
     const previous = this.cells.get(this.tabDay);
     if (previous) previous.tabIndex = -1;
     this.tabDay = day;
-    this.cells.get(day).tabIndex = 0;
+    cell.tabIndex = 0;
   }
 
   private select(day: number) {
+    const cell = this.cells.get(day);
+    if (!cell) return;
     this.setTabDay(day);
     this.cells.get(this.selected)?.setAttribute("aria-pressed", "false");
     this.selected = day;
-    this.cells.get(day).setAttribute("aria-pressed", "true");
+    cell.setAttribute("aria-pressed", "true");
     this.page = 0;
     this.drawDetails();
   }
@@ -345,10 +349,10 @@ export class HomeActivity extends MarkdownRenderChild {
     const close = head.createEl("button", {attr: {type: "button", "aria-label": "收起当天记录", "data-key": "close"}});
     setIcon(close, "x");
     close.onclick = () => {
-      this.cells.get(day).setAttribute("aria-pressed", "false");
+      this.cells.get(day)?.setAttribute("aria-pressed", "false");
       this.selected = undefined;
       this.drawDetails();
-      this.cells.get(day).focus();
+      this.cells.get(day)?.focus();
     };
     this.page = Math.min(this.page, Math.max(0, Math.ceil(count / pageSize) - 1));
     const start = this.page * pageSize;

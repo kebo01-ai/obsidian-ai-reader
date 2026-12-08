@@ -62,7 +62,7 @@ function pinRange(doc: Text) {
     // Obsidian already renders the fenced dashboard block in Live Preview.
     const previous = doc.line(Math.max(1, line.number - 1));
     const guardFrom = previous.from;
-    if (previous.text.trim() === "```ai-reader-home") return {guardFrom, from, to, decoration: null};
+    if (/^(?: {0,3}>[ \t]?)* {0,3}(`{3,}|~{3,})\s*ai-reader-home\s*$/.test(previous.text)) return {guardFrom, from, to, decoration: null};
     // Block decorations must start and end on line boundaries.
     if (doc.lineAt(from).from === from && doc.lineAt(to).to === to) {
       return {guardFrom, from, to, decoration: Decoration.replace({block: true, inclusive: false, widget: new PinLinks(pins)})};

@@ -140,6 +140,7 @@ export default class AIReaderPlugin {
   onunload() {
     this.disposed = true;
     this.markdownBlocks?.dispose();
+    this.histSummary.clear();
     this.drafts.clear();
   }
 

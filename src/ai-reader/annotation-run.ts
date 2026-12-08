@@ -27,6 +27,30 @@ function cancellable<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+const MAX_RUN_HISTORY_CHARS = 180000;
+function trimOldToolOutputs(messages: ChatMessage[]) {
+  let total = messages.reduce((sum, m) => sum + JSON.stringify(m).length, 0);
+  if (total <= MAX_RUN_HISTORY_CHARS) return;
+  const keepTail = Math.max(2, messages.length - 6);
+  for (let i = 2; i < keepTail && total > MAX_RUN_HISTORY_CHARS; i++) {
+    const m: any = messages[i];
+    if (m.role === "tool" && typeof m.content === "string" && m.content.length > 400) {
+      total -= m.content.length - 40;
+      m.content = JSON.stringify({ compacted: true });
+    } else if (m.type === "function_call_output" && typeof m.output === "string" && m.output.length > 400) {
+      total -= m.output.length - 40;
+      m.output = JSON.stringify({ compacted: true });
+    } else if (m.role === "user" && Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part.type === "tool_result" && typeof part.content === "string" && part.content.length > 400) {
+          total -= part.content.length - 40;
+          part.content = JSON.stringify({ compacted: true });
+        }
+      }
+    }
+  }
+}
+
 export async function executeAnnotationRun(run: AnnotationRun, ctx: ToolCtx, llm: LLM, options: {
   deep: boolean; language: string; digest?: string; signal: AbortSignal;
   trace: (entry: ToolBlockSpec) => void; checkpoint: () => Promise<void>;
@@ -49,7 +73,8 @@ export async function executeAnnotationRun(run: AnnotationRun, ctx: ToolCtx, llm
   let finished = false;
   let stopReason = "已达步骤上限";
   for (let turn = 0; turn < limits.turns && !signal.aborted; turn++) {
-    const reply = await cancellable(llm.toolTurn(messages, tools), signal);
+    trimOldToolOutputs(messages);
+    const reply = await cancellable(llm.toolTurn(messages, tools, signal), signal);
     if (!reply.calls.length) {
       if (turn === 0) {
         llm.pushAssistantToolTurn(fmt, messages, reply);
@@ -73,7 +98,6 @@ export async function executeAnnotationRun(run: AnnotationRun, ctx: ToolCtx, llm
         const error = "只能标注已经 read_section 读到的正文句子";
         options.trace({label: "高亮", outcome: "✕ " + error});
         results.push({id: call.id, name: call.name, output: JSON.stringify({error})});
-        failedWrites.add(call.args.id);
         continue;
       }
       const action = execTool(ctx, call);
@@ -101,11 +125,11 @@ export async function executeAnnotationRun(run: AnnotationRun, ctx: ToolCtx, llm
       results.push({id: call.id, name: call.name, output: result.output});
       if (result.finish) { finished = true; break; }
     }
-    if (finished || reachedLimit || signal.aborted) break;
     if (run.pagesRead + run.figuresRead !== savedCoverage) await options.checkpoint();
+    if (finished || reachedLimit || signal.aborted) break;
     llm.pushToolResults(fmt, messages, results);
   }
-  if (signal.aborted) return;
+  if (signal.aborted) { if (run.status === "running") run.status = "cancelled"; return; }
   const sufficient = deep
     ? run.sectionsRead === run.sectionsTotal && run.figuresRead === run.figuresTotal
     : run.sectionsRead > 0 || (!run.sectionsTotal && run.figuresRead > 0);

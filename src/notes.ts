@@ -10,11 +10,19 @@ function clean(md: string): string {
     .replace(/\[\[fig:B?\d+\]\]/g, "");
 }
 
+function textOf(content: ChatMessage["content"]): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((p: any) => typeof p === "string" ? p : (p?.text || "")).filter(Boolean).join("\n");
+  }
+  return String(content ?? "");
+}
+
 function convoToMarkdown(hist: ChatMessage[]): string {
   const parts: string[] = [];
   for (const m of hist) {
-    if (m.role === "user") parts.push("**问：** " + String(m.content));
-    else if (m.role === "assistant") parts.push(clean(String(m.content)));
+    if (m.role === "user") parts.push("**问：** " + textOf(m.content));
+    else if (m.role === "assistant") parts.push(clean(textOf(m.content)));
   }
   return parts.join("\n\n");
 }

@@ -37,7 +37,8 @@ export function mapTokens(text: string, replace: (token: Token) => string): stri
 
 export function maskTokens(text: string): { masked: string; tokens: Token[] } {
   const tokens: Token[] = [];
-  const masked = mapTokens(text, token => {
+  const safe = (text || "").replace(/[\uE000\uE001]/g, "");
+  const masked = mapTokens(safe, token => {
     tokens.push(token);
     return PH_OPEN + (tokens.length - 1) + PH_CLOSE;
   });

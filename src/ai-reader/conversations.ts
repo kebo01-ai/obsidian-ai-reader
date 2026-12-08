@@ -204,6 +204,13 @@ export class Conversations {
     const path = this.dir + "/" + item.id + ".json";
     const a = this.app.vault.adapter;
     const header = {...item, ...changes, messageCount: messages.length};
+    if (!messages.length && typeof a.remove === "function") {
+      if (await a.exists(path)) await a.remove(path);
+      Object.assign(item, header);
+      this.items.delete(item.id);
+      delete this.cache[item.id];
+      return;
+    }
     await a.write(path, JSON.stringify({...header, version: 1, messages}));
     Object.assign(item, header);
     if (messages.length) this.items.set(item.id, item);
@@ -218,6 +225,7 @@ export class Conversations {
   save(item: Conversation, messages: ChatMessage[], mode: "activity" | "checkpoint" = "activity") {
     const snapshot = structuredClone(messages);
     return this.enqueue(async () => {
+      await this.ready();
       const title = titleFor(snapshot);
       const bodyOnly = mode === "checkpoint" && this.items.has(item.id) &&
         title === item.title && snapshot.length === item.messageCount;
@@ -237,11 +245,15 @@ export class Conversations {
     await this.enqueue(async () => {
       const affected = [...this.items.values()].filter(item => item.path === oldPath || item.path.startsWith(oldPath + "/"));
       if (!affected.length) return;
+      let updated = false;
       for (const item of affected) {
-        const {messages} = await this.readRecord(item.id);
-        await this.write(item, messages, {path: newPath + item.path.slice(oldPath.length)});
+        try {
+          const {messages} = await this.readRecord(item.id);
+          await this.write(item, messages, {path: newPath + item.path.slice(oldPath.length)});
+          updated = true;
+        } catch (error) { console.warn("AI Reader: conversation rename skipped", item.id, error); }
       }
-      this.catalogChanged();
+      if (updated) this.catalogChanged();
     });
   }
 }

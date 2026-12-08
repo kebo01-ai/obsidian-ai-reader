@@ -91,8 +91,16 @@ export function historyForModel(message: ChatMessage, blocks: Block[], digest?: 
   const {role, content} = message;
   if (role !== "assistant" || typeof content !== "string" || !content.includes("[")) return {role, content};
   const refs = resolveEvidence(message.evidence, blocks, digest);
-  return {role, content: mapTokens(content, token => (token.ids ?? [token.id!]).map(id => {
-    const b = refs.get(id);
-    return b ? "[B" + b.id + "]" : "（旧引用位置待核对）";
-  }).join(" "))};
+  return {role, content: mapTokens(content, token => {
+    if (token.kind === "dir") {
+      const b = refs.get(token.id!);
+      if (!b) return "（旧引用位置待核对）";
+      const extra = token.comment ? "|" + token.comment : "";
+      return `[[${token.dir}:B${b.id}${extra}]]`;
+    }
+    return (token.ids ?? [token.id!]).map(id => {
+      const b = refs.get(id);
+      return b ? "[B" + b.id + "]" : "（旧引用位置待核对）";
+    }).join(" ");
+  })};
 }

@@ -5,6 +5,7 @@
  * Edits go through vault.process() so they're atomic and reflected in any open
  * editor (and undoable with Obsidian's own Ctrl+Z). Removal/undo is by UID. */
 import { App, TFile } from "obsidian";
+import { randomBytes } from "crypto";
 import { Block } from "./types";
 import { parseMarkdownBlocks } from "./source";
 
@@ -21,7 +22,14 @@ export const CATEGORY_LABELS: Record<string, string> = {
 };
 export function colorForCategory(cat?: string | null): string { return (cat && CATEGORY_COLORS[cat]) || HILITE_COLOR; }
 
-function uid(): string { return Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3); }
+function uid(): string {
+  try { return randomBytes(6).toString("hex"); }
+  catch { return Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4); }
+}
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+export function sanitizeComment(comment: string): string {
+  return (comment || "").replace(/\r?\n+/g, " ").replace(/%/g, "％").trim();
+}
 function esc(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
 export interface ApplyItem {
@@ -56,32 +64,59 @@ export class Annotator {
       const slice = data.slice(so, eo);
       if (norm(slice) === norm(block.text) || slice.includes(block.text)) return [so, eo];
     }
-    // fallback: search for the normalized sentence near the recorded offset
+    // fallback: search for the normalized sentence near the recorded offset (bounded window)
     const needle = block.text.trim();
     if (!needle) return null;
-    const from = Math.max(0, (so || 0) - 200);
-    let idx = data.indexOf(needle, from);
-    if (idx < 0) idx = data.indexOf(needle);
-    if (idx >= 0) return [idx, idx + needle.length];
-    // last resort: whitespace-insensitive regex
-    const re = new RegExp(needle.split(/\s+/).map(esc).join("\\s+"));
-    const m = re.exec(data.slice(from)) || re.exec(data);
-    if (m) { const base = (m.input === data ? 0 : from); return [base + m.index, base + m.index + m[0].length]; }
+    const base = so ?? 0;
+    const winStart = Math.max(0, base - 2500);
+    const winEnd = Math.min(data.length, base + needle.length + 2500);
+    const win = data.slice(winStart, winEnd);
+    const localIdx = win.indexOf(needle);
+    if (localIdx >= 0) return [winStart + localIdx, winStart + localIdx + needle.length];
+    // linear-time whitespace-normalized search within the bounded window
+    const normNeedle = norm(needle);
+    if (normNeedle) {
+      let normWin = "";
+      const map: number[] = [];
+      let inWs = false;
+      for (let i = 0; i < win.length; i++) {
+        if (/\s/.test(win[i])) {
+          if (!inWs && normWin.length) { normWin += " "; map.push(i); }
+          inWs = true;
+        } else {
+          normWin += win[i]; map.push(i); inWs = false;
+        }
+      }
+      const nIdx = normWin.indexOf(normNeedle);
+      if (nIdx >= 0) {
+        const endPos = nIdx + normNeedle.length - 1;
+        return [winStart + map[nIdx], winStart + map[endPos] + 1];
+      }
+    }
     return null;
   }
 
-  private alreadyWrapped(data: string, start: number): boolean {
-    // is this offset already inside an air <mark>? check the 220 chars before it
-    const pre = data.slice(Math.max(0, start - 220), start);
-    const lastOpen = pre.lastIndexOf("<mark");
-    const lastClose = pre.lastIndexOf("</mark>");
-    return lastOpen > lastClose && /data-air=/.test(pre.slice(lastOpen));
+  private alreadyWrapped(data: string, start: number, end: number): boolean {
+    const stack: { start: number; air: boolean }[] = [];
+    for (const m of data.matchAll(/<mark\b[^>]*>|<\/mark>/gi)) {
+      const tag = m[0], pos = m.index!;
+      if (!tag.startsWith("</")) {
+        stack.push({ start: pos, air: /\bdata-air=/.test(tag) });
+      } else {
+        const open = stack.pop();
+        if (open?.air && open.start < end && pos + tag.length > start) return true;
+      }
+    }
+    return stack.some(open => open.air && open.start < end);
   }
 
   private wrap(inner: string, id: string, color: string, cat: string | null, comment: string): string {
-    const cls = "air-hl" + (cat ? " air-" + cat : "");
-    let out = '<mark class="' + cls + '" data-air="' + id + '" style="background:' + color + ';color:inherit">' + inner + "</mark>";
-    if (comment) out += "%%air:" + id + " " + comment.replace(/%%/g, "%") + "%%";
+    const safeCat = cat && Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, cat) ? cat : null;
+    const safeColor = HEX_COLOR.test(color) ? color : HILITE_COLOR;
+    const cls = "air-hl" + (safeCat ? " air-" + safeCat : "");
+    let out = '<mark class="' + cls + '" data-air="' + id + '" style="background:' + safeColor + ';color:inherit">' + inner + "</mark>";
+    const safeComment = sanitizeComment(comment);
+    if (safeComment) out += "%%air:" + id + " " + safeComment + "%%";
     return out;
   }
 
@@ -99,7 +134,7 @@ export class Annotator {
         const loc = it.verifyBlock ? [target.startOffset!, target.endOffset!] : this.locate(data, target);
         if (!loc) continue;
         const [s, e] = loc;
-        if (this.alreadyWrapped(data, s)) continue; // idempotent
+        if (this.alreadyWrapped(data, s, e)) continue; // idempotent
         const id = uid();
         const color = it.color || colorForCategory(it.category);
         const comment = (it.comment || "").trim();
@@ -133,7 +168,7 @@ export class Annotator {
       for (const id of uids) {
         const markRe = new RegExp('<mark[^>]*data-air="' + esc(id) + '"[^>]*>([\\s\\S]*?)<\\/mark>', "g");
         data = data.replace(markRe, (_m, inner) => { removed++; return inner; });
-        const noteRe = new RegExp("\\s*%%air:" + esc(id) + "[\\s\\S]*?%%", "g");
+        const noteRe = new RegExp("[ \\t]*%%air:" + esc(id) + "[\\s\\S]*?%%", "g");
         data = data.replace(noteRe, "");
       }
       return data;
@@ -148,7 +183,17 @@ export class Annotator {
     let data = "";
     try { data = await this.app.vault.read(file); } catch (e) { return out; }
     const lines = data.split("\n");
+    let fenceMarker = "";
+    let fenceLen = 0;
     lines.forEach((line, i) => {
+      const fence = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fence) {
+        if (!fenceMarker) { fenceMarker = fence[1][0]; fenceLen = fence[1].length; return; }
+        if (fence[1][0] === fenceMarker && fence[1].length >= fenceLen && new RegExp("^\\s*" + fenceMarker + "{" + fenceLen + ",}\\s*$").test(line)) {
+          fenceMarker = ""; fenceLen = 0; return;
+        }
+      }
+      if (fenceMarker) return;
       const loc = "[L" + (i + 1) + "] ";
       // ==highlight==
       let m: RegExpExecArray | null; const hl = /==([^=]+)==/g;

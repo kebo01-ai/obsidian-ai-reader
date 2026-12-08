@@ -35,6 +35,8 @@ function broadContext(blocks: Block[], maxChars: number, includeTail: boolean): 
   let remaining = headBudget;
   for (const b of text) {
     const line = lineOf(b);
+    const prefixLen = line.length - b.text.length;
+    if (remaining <= prefixLen) break;
     head.push(line.slice(0, remaining));
     remaining -= line.length + 1;
     if (remaining <= 0) break;
@@ -133,5 +135,6 @@ export function buildRetrievedContext(blocks: Block[], query: string, maxChars: 
     include(position + 1);
   }
   const lines = [...chosen.keys()].sort((a,b) => a - b).map(pos => chosen.get(pos));
-  return lines.join("\n") + (index.figures.length <= remaining ? index.figures : "");
+  const figs = index.figures.length <= remaining ? index.figures : figIndex(blocks, remaining);
+  return lines.join("\n") + figs;
 }

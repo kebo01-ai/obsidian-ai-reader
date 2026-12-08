@@ -198,11 +198,15 @@ export default class MakeMDPlugin extends Plugin implements IMakeMDPlugin {
     const {aiReader, editorTools, ...workspace} = (await this.loadData()) ?? {};
     if (importLegacy && !Object.keys(workspace).length) {
       const path = normalizePath(`${this.app.vault.configDir}/plugins/make-md/data.json`);
-      if (await this.app.vault.adapter.exists(path)) {
-        const legacy = JSON.parse(await this.app.vault.adapter.read(path));
-        for (const key of [...Object.keys(DEFAULT_SETTINGS), "makerMode"]) {
-          if (Object.prototype.hasOwnProperty.call(legacy, key)) workspace[key] = legacy[key];
+      try {
+        if (await this.app.vault.adapter.exists(path)) {
+          const legacy = JSON.parse(await this.app.vault.adapter.read(path));
+          for (const key of [...Object.keys(DEFAULT_SETTINGS), "makerMode"]) {
+            if (Object.prototype.hasOwnProperty.call(legacy, key)) workspace[key] = legacy[key];
+          }
         }
+      } catch (e) {
+        console.warn("AI Reader: failed to import legacy make-md settings", e);
       }
     }
     return Object.assign({}, DEFAULT_SETTINGS, workspace);
@@ -251,18 +255,6 @@ private async initializeSuperState() {
     if (this.disposed) return;
     this.registerEvent(this.app.vault.on("delete", this.onDelete));
     this.registerEvent(this.app.vault.on("rename", this.onRename));
-
-
-    if (makeMDVersion > this.superstate.settings.releaseNotesPrompt) {
-      this.releaseTheNotes();
-      this.superstate.settings.releaseNotesPrompt = makeMDVersion;
-      this.saveSettings();
-    }
-    if (!this.superstate.settings.firstLaunch) {
-      this.getStarted();
-      this.superstate.settings.firstLaunch = true;
-      this.saveSettings();
-    }
 }
 
 loadViews () {
@@ -393,6 +385,7 @@ loadViews () {
       filePath =  activeView.getState().path as string
 
     } else if (activeView.getViewType() == "markdown") {
+      if (!activeView.file) return null;
       filePath = activeView.file.path;
       state = activeView.getState();
       modifyFlowDom(this)

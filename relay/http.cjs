@@ -3,7 +3,7 @@
 const MAX_BODY = 32768;
 const fail = (status, message) => ({status, body: JSON.stringify({jsonrpc:'2.0', id:null, error:{code:-32000, message}})});
 
-function mcpHttp(dispatch, localPort) {
+function mcpHttp(dispatch, localPort, authorize) {
   let active = 0;
   return async (req, res) => {
     function reply(result) {
@@ -19,6 +19,8 @@ function mcpHttp(dispatch, localPort) {
     if (req.method !== 'POST') return reply(fail(405, 'Use POST for stateless MCP'));
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return reply(fail(415, 'Expected application/json'));
     if (Number(req.headers['content-length']) > MAX_BODY) return reply(fail(413, 'Request too large'));
+    const denied = authorize?.(token);
+    if (denied) return reply(denied);
     if (active >= 16) return reply(fail(429, 'Busy; retry shortly'));
     active++;
     try {
@@ -26,7 +28,7 @@ function mcpHttp(dispatch, localPort) {
       let size = 0;
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > MAX_BODY) return reply(fail(413, 'Request too large'));
+        if (size > MAX_BODY) { reply(fail(413, 'Request too large')); req.destroy(); return; }
         chunks.push(chunk);
       }
       reply(await dispatch({token, body:Buffer.concat(chunks).toString(), version:req.headers['mcp-protocol-version'],

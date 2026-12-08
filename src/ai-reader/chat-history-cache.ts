@@ -57,10 +57,18 @@ export class ChatHistoryCache {
   }
 
   private trim() {
-    if (this.clean.size <= this.limit) return;
-    for (const id of this.clean) {
-      if (!this.owners.has(id)) this.delete(id);
-      if (this.clean.size <= this.limit) break;
+    if (this.clean.size > this.limit) {
+      for (const id of this.clean) {
+        if (!this.owners.has(id)) this.delete(id);
+        if (this.clean.size <= this.limit) break;
+      }
+    }
+    const hardLimit = this.limit * 2;
+    if (this.histories.size > hardLimit) {
+      for (const id of this.histories.keys()) {
+        if (!this.owners.has(id) && !this.writes.has(id)) this.delete(id);
+        if (this.histories.size <= hardLimit) break;
+      }
     }
   }
 }

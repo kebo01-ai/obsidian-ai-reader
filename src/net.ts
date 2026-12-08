@@ -24,19 +24,35 @@ export interface HttpResult {
 export async function httpText(
   url: string,
   opts: { method?: string; headers?: Record<string, string>; body?: string },
-  cfg?: { timeoutMs?: number; retries?: number }
+  cfg?: { timeoutMs?: number; retries?: number; signal?: AbortSignal }
 ): Promise<HttpResult> {
   const retries = cfg && cfg.retries != null ? cfg.retries : 1;
+  const timeoutMs = cfg?.timeoutMs;
+  const signal = cfg?.signal;
   let lastErr: any;
   for (let attempt = 0; attempt <= retries; attempt++) {
+    if (signal?.aborted) throw new Error("已取消");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
     try {
-      const resp = await requestUrl({
+      const req = requestUrl({
         url,
         method: opts.method || "GET",
         headers: opts.headers,
         body: opts.body,
         throw: false,
       });
+      const guards: Promise<never>[] = [];
+      if (timeoutMs && timeoutMs > 0) {
+        guards.push(new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("请求超时")), timeoutMs); }));
+      }
+      if (signal) {
+        guards.push(new Promise((_, rej) => {
+          onAbort = () => rej(new Error("已取消"));
+          signal.addEventListener("abort", onAbort, { once: true });
+        }));
+      }
+      const resp = guards.length ? await Promise.race([req, ...guards]) : await req;
       const text = resp.text != null ? resp.text : "";
       return {
         ok: resp.status >= 200 && resp.status < 300,
@@ -47,11 +63,44 @@ export async function httpText(
       };
     } catch (e) {
       lastErr = e;
+      if (signal?.aborted) throw e;
       if (attempt < retries) continue;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
     }
   }
   throw new Error("网络请求失败（已重试）：" + (lastErr && lastErr.message ? lastErr.message : lastErr));
 }
+
+export function isPrivateIP(ip: string): boolean {
+  const s = ip.replace(/^\[|\]$/g, "").toLowerCase();
+  if (s === "::1" || s === "::" || s.startsWith("fe80:") || s.startsWith("fc") || s.startsWith("fd")) return true;
+  const v4 = s.startsWith("::ffff:") ? s.slice(7) : s;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v4);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+export async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
+  const u = new URL(rawUrl);
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("仅允许 http(s) 地址");
+  const host = u.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || isPrivateIP(host)) {
+    throw new Error("拒绝访问本机或内网地址");
+  }
+  try {
+    const dns = require("dns") as typeof import("dns");
+    const addrs = await dns.promises.lookup(host, { all: true });
+    if (addrs.some(a => isPrivateIP(a.address))) throw new Error("拒绝访问本机或内网地址");
+  } catch (e: any) {
+    if (e?.message === "拒绝访问本机或内网地址") throw e;
+  }
+  return u;
+}
+
+const MAX_STREAM_LINE_CHARS = 4 * 1024 * 1024;
 
 // Streaming request via Node. Calls onLine() for every complete line of the
 // response body (the caller parses SSE `data:` frames). Resolves when the
@@ -69,6 +118,7 @@ export function httpStreamLines(
     let mod: any, u: any;
     try {
       u = new URL(url);
+      if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("仅支持 http(s) 协议");
       mod = u.protocol === "http:" ? require("http") : require("https");
     } catch (e) {
       reject(new Error("无法解析地址：" + (e && (e as any).message)));
@@ -93,6 +143,12 @@ export function httpStreamLines(
         if (shouldStop()) { req.destroy(); resolve(); return; }
         if (!ok) { raw = (raw + chunk).slice(0, 1200); return; } // collect the full error body, surface it on end
         buf += chunk;
+        if (buf.length > MAX_STREAM_LINE_CHARS) {
+          handlerErr = new Error("流式响应单行过大");
+          try { req.destroy(); } catch (_) {}
+          reject(handlerErr);
+          return;
+        }
         try {
           let nl: number;
           while ((nl = buf.indexOf("\n")) >= 0) {

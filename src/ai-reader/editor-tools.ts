@@ -32,20 +32,27 @@ export function sectionContents(headings: HeadingCache[], line: number, nextLeve
   return rows.join("\n");
 }
 
-type Mark = {start: number; innerStart: number; innerEnd: number; end: number};
+type Mark = {start: number; innerStart: number; innerEnd: number; end: number; manual: boolean};
 
-// Only unwrap manual color marks. AI annotations have IDs and may own separate comments.
-function manualMarks(text: string): Mark[] {
+// Scan <mark> spans outside fenced/inline code. Manual marks can be unwrapped;
+// AI marks are preserved on full containment and protected against partial overlap.
+function scanMarks(text: string): Mark[] {
+  const codeRanges: [number, number][] = [];
+  for (const m of text.matchAll(/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[ \t]*(?=\n|$)|$)|(`+)[^\n`]*?\2/g)) {
+    codeRanges.push([m.index!, m.index! + m[0].length]);
+  }
+  const inCode = (pos: number) => codeRanges.some(([s, e]) => pos >= s && pos < e);
   const stack: {start: number; innerStart: number; manual: boolean}[] = [];
   const marks: Mark[] = [];
   for (const match of text.matchAll(/<mark\b[^>]*>|<\/mark>/gi)) {
     const tag = match[0], offset = match.index!;
+    if (inCode(offset)) continue;
     if (!tag.startsWith("</")) {
       stack.push({start: offset, innerStart: offset + tag.length,
         manual: /^<mark\s+(?:style=["']background(?:-color)?:\s*#[\da-f]{3,8}\s*;?["']|class=["']hltr-[^"']+["'])\s*>$/i.test(tag)});
     } else {
       const open = stack.pop();
-      if (open?.manual) marks.push({...open, innerEnd: offset, end: offset + tag.length});
+      if (open) marks.push({...open, innerEnd: offset, end: offset + tag.length});
     }
   }
   return marks;
@@ -54,9 +61,10 @@ function manualMarks(text: string): Mark[] {
 export function editHighlight(editor: Editor, color?: Color) {
   const text = editor.getValue();
   const from = editor.posToOffset(editor.getCursor("from")), to = editor.posToOffset(editor.getCursor("to"));
-  const marks = manualMarks(text);
+  const allMarks = scanMarks(text);
+  const marks = allMarks.filter(m => m.manual);
   const wrapper = color ? '<mark style="background: ' + color[2] + ';">' : "";
-  const containing = marks.find(m => m.start <= from && to <= m.end);
+  const containing = marks.find(m => from === to ? (m.innerStart <= from && to <= m.innerEnd) : (m.start <= from && to <= m.end));
   if (containing) {
     const m = containing;
     editor.replaceRange(wrapper + text.slice(m.innerStart, m.innerEnd) + (color ? "</mark>" : ""),
@@ -71,7 +79,7 @@ export function editHighlight(editor: Editor, color?: Color) {
     return;
   }
   const inside = marks.filter(m => from <= m.start && m.end <= to);
-  const partial = marks.some(m => m.start < to && m.end > from && !(from <= m.start && m.end <= to));
+  const partial = allMarks.some(m => m.start < to && m.end > from && !(from <= m.start && m.end <= to));
   if (partial) { new Notice("请完整选中跨越的高亮区域。"); return; }
   if (!inside.length && !color) return;
   // Work backwards so offsets remain valid when a selection contains several marks.

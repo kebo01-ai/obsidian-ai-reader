@@ -65,6 +65,17 @@ export function parseMarkdownBlocks(text: string): Block[] {
   let i = 0;
   let offset = 0;
   const lineLen = (s: string) => s.length + 1; // +1 for the stripped "\n"
+  const rawEndOf = (s: string) => s.endsWith("\r") ? s.length - 1 : s.length;
+
+  // Skip leading YAML frontmatter so properties are never parsed or highlighted as prose.
+  if (lines[0]?.trim() === "---") {
+    let j = 1;
+    while (j < lines.length && lines[j].trim() !== "---" && lines[j].trim() !== "...") j++;
+    if (j < lines.length) {
+      for (let k = 0; k <= j; k++) offset += lineLen(lines[k]);
+      i = j + 1;
+    }
+  }
 
   while (i < lines.length) {
     const line = lines[i];
@@ -74,8 +85,9 @@ export function parseMarkdownBlocks(text: string): Block[] {
     const fence = line.match(/^(\s*)(`{3,}|~{3,})/);
     if (fence) {
       const marker = fence[2][0];
+      const fenceRe = new RegExp("^\\s*" + marker + "{" + fence[2].length + ",}\\s*$");
       let j = i + 1; let end = offset + lineLen(line);
-      while (j < lines.length) { end += lineLen(lines[j]); if (new RegExp("^\\s*" + marker + "{3,}\\s*$").test(lines[j])) { j++; break; } j++; }
+      while (j < lines.length) { end += lineLen(lines[j]); if (fenceRe.test(lines[j])) { j++; break; } j++; }
       push("code", text.slice(lineStart, Math.min(end, text.length)), lineStart, Math.min(end, text.length));
       for (let k = i; k < j; k++) offset += lineLen(lines[k]);
       i = j; continue;
@@ -94,14 +106,16 @@ export function parseMarkdownBlocks(text: string): Block[] {
 
     // heading
     if (HEADING.test(line)) {
-      push("heading", line.replace(/^#{1,6}\s+/, ""), lineStart + (line.length - line.replace(/^#{1,6}\s+/, "").length), offset + line.length);
+      const cleanLine = line.slice(0, rawEndOf(line));
+      const body = cleanLine.replace(/^#{1,6}\s+/, "");
+      push("heading", body, lineStart + (cleanLine.length - body.length), offset + cleanLine.length);
       offset += lineLen(line); i++; continue;
     }
 
     // standalone image
     const me = line.match(IMG_EMBED) || line.match(IMG_MD);
     if (me) {
-      push("image", line.trim(), lineStart, offset + line.length, me[1].trim());
+      push("image", line.trim(), lineStart, offset + rawEndOf(line), me[1].trim());
       offset += lineLen(line); i++; continue;
     }
 
@@ -127,13 +141,16 @@ export function parseMarkdownBlocks(text: string): Block[] {
     }
     const pStart = lineStart;
     const rawEnd = Math.min(pEnd, text.length);
-    const raw = text.slice(pStart, rawEnd).replace(/\n+$/, "");
+    const raw = text.slice(pStart, rawEnd).replace(/[\r\n]+$/, "");
     const rawTrimmedEnd = pStart + raw.length;
     // sentence-level split within the paragraph's raw substring
     for (const sent of splitSentences(raw)) {
-      const s = pStart + sent.start, e = pStart + sent.end;
-      if (!norm(sent.text)) continue;
-      push("paragraph", sent.text, s, Math.min(e, rawTrimmedEnd));
+      const lead = sent.text.match(/^(?:\s*(?:>+[ \t]*|(?:[-*+]|\d+\.)[ \t]+))+/);
+      const leadLen = lead ? lead[0].length : 0;
+      const body = sent.text.slice(leadLen);
+      const s = pStart + sent.start + leadLen, e = pStart + sent.end;
+      if (!norm(body)) continue;
+      push("paragraph", body, s, Math.min(e, rawTrimmedEnd));
     }
     for (let k = i; k < j; k++) offset += lineLen(lines[k]);
     i = j;

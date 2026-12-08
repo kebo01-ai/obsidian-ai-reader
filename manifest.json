@@ -1,7 +1,7 @@
 {
   "id": "ai-reader",
   "name": "AI-Reader",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "minAppVersion": "1.5.0",
   "description": "在 Obsidian 中组织笔记、数据库与图板，配合 AI 对话、原文引用和批注完成知识工作。",
   "author": "kebo-ai",

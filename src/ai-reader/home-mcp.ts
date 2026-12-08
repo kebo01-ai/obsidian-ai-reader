@@ -25,7 +25,7 @@ function exchange(url: URL, method: string, body: unknown, signal: AbortSignal, 
 }
 
 async function readReply(res: IncomingMessage, id: number) {
-  const type = String(res.headers["content-type"] || "").split(";")[0].trim();
+  const type = String(res.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
   if (!["application/json", "text/event-stream"].includes(type)) throw new Error(ui("响应不是 MCP 消息", "The response is not an MCP message."));
   let bytes = 0, buffer = "";
   res.setEncoding("utf8");
@@ -86,8 +86,12 @@ export async function probeEndpoint(url: URL, parent: AbortSignal, client?: McpP
     res = await exchange(url, "POST", {jsonrpc:"2.0",method:"notifications/initialized"}, controller.signal, headers, client?.ca);
     if (res.statusCode !== 202) return {state:"error",text:ui("服务未确认初始化通知", "Server did not acknowledge initialization.")};
     if (client) {
-      // Let the 202 response finish so tools/list can reuse the authenticated TLS connection.
-      await finished(res.resume());
+      // Let the 202 response finish (bounded) so tools/list can reuse the authenticated TLS connection.
+      let drained = 0;
+      for await (const chunk of res) {
+        drained += chunk.length;
+        if (drained > 65536) { res.destroy(); break; }
+      }
       res = await exchange(url, "POST", {jsonrpc:"2.0", id:2, method:"tools/list"}, controller.signal, headers, client.ca);
       if (res.statusCode !== 200) return {state:"error",text:ui(`获取工具失败（HTTP ${res.statusCode}）`, `Could not list tools (HTTP ${res.statusCode})`)};
       const list = await readReply(res, 2);

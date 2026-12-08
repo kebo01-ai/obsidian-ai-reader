@@ -5,6 +5,7 @@ export async function relayInstaller() {
     "package-lock.json", "http.cjs", "server.cjs", "install.sh"];
   const payload = await Promise.all(files.map(async name => {
     const source = await readFile(new URL("../relay/" + name, import.meta.url), "utf8");
+    if (/^(?:AI_READER_FILE|AI_READER_SETUP)$/m.test(source)) throw Error(`Relay file ${name} contains heredoc delimiter`);
     return `cat > '${name}' <<'AI_READER_FILE'\n${source.trimEnd()}\nAI_READER_FILE`;
   }));
   return [

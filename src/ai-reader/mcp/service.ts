@@ -1,7 +1,7 @@
 import { ui } from "../ui-language";
 import type { App, FileSystemAdapter } from 'obsidian';
 import { createServer, type Server } from 'http';
-import { createHash, randomBytes, X509Certificate } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual, X509Certificate } from 'crypto';
 import { mkdir, realpath, readFile } from 'fs/promises';
 import { homedir } from 'os';
 import { join, dirname } from 'path';
@@ -27,6 +27,7 @@ function relayHashes(config: Config) {
 }
 const defaults: Config = {local:false, port:27125, remote:false, url:'', deviceKey:'', grants:[]};
 const hash = (s:string) => createHash('sha256').update(s).digest('hex');
+const sameHash = (a: string, b: string) => a.length === 64 && b.length === 64 && timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 
 export function deviceAddress(raw: string) {
   const url = new URL(raw);
@@ -64,8 +65,10 @@ export class VaultMcp {
     try { config = JSON.parse(await readFile(path,'utf8')); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
     if (!Array.isArray(config.grants) || typeof config.local !== 'boolean' || typeof config.remote !== 'boolean' ||
-        !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535) throw Error('Invalid settings');
+        !Number.isInteger(config.port) || config.port < 1024 || config.port > 65535 ||
+        config.grants.some(g => !g || typeof g.hash !== 'string' || !/^[a-f0-9]{64}$/.test(g.hash) || typeof g.folder !== 'string')) throw Error('Invalid settings');
     if (config.share && (!tokenPattern.test(config.share.token) || (config.share.folder !== vaultRootScope && !safePath(config.share.folder)))) throw Error('Invalid shared access');
+    if (relayHashes(config).length > 256) throw Error('Too many grants');
     if (config.remote) deviceAddress(config.url);
     this.configPath = path;
     this.config = config;
@@ -110,13 +113,16 @@ export class VaultMcp {
         (writeFolder !== vaultRootScope && !this.app.vault.getFolderByPath(writeFolder)))) {
       throw Error(ui("可写范围须在共享文件夹内。整库写入请将两个文件夹都设为 /。", "The writable folder must be inside the share. To allow writing across the vault, set both folders to /."));
     }
+    const normalizedOptions = {...options, caPem: options.caPem || undefined};
     return this.update(current => {
       let share = current.share;
       if (folder && (folder !== share?.folder || writeFolder !== (share?.writeFolder ?? '') || pdf !== !!share?.pdf)) {
         if (current.grants.length >= 256) throw Error(ui("旧授权已满，请先撤销一项", "Revoke an old grant before adding another."));
         share = {folder, writeFolder: writeFolder || undefined, pdf, token: share?.token ?? newToken()};
       }
-      return {...current, ...options, share};
+      const next = {...current, ...normalizedOptions, share};
+      if (relayHashes(next).length > 256) throw Error(ui("旧授权已满，请先撤销一项", "Revoke an old grant before adding another."));
+      return next;
     }, true);
   }
 
@@ -158,13 +164,20 @@ export class VaultMcp {
   }
   revoke(id:string) { return this.update(c => ({...c,grants:c.grants.filter(g => g.hash !== id)})); }
 
+  private authorizeToken(token: string) {
+    const credential = hash(token);
+    const {share, grants} = this.config;
+    if (share && sameHash(hash(share.token), credential)) return share;
+    return grants.find(g => sameHash(g.hash, credential) && safePath(g.folder));
+  }
+
   private async dispatch(request: Envelope, connection: Connection) {
     if (!request || typeof request.token !== 'string' || !tokenPattern.test(request.token)) return fail(401,'Invalid agent credential');
-    const credential = hash(request.token);
-    const {share, grants} = this.config;
-    const grant = share && hash(share.token) === credential ? share : grants.find(g => g.hash === credential && safePath(g.folder));
+    const grant = this.authorizeToken(request.token);
     if (!grant) return fail(401,'Invalid agent credential');
-    if (typeof request.body !== 'string' || Buffer.byteLength(request.body) > 32768 || typeof request.accept !== 'string') return fail(400,'Invalid request');
+    if (typeof request.body !== 'string' || Buffer.byteLength(request.body) > 32768 ||
+        typeof request.accept !== 'string' || request.accept.length > 256 ||
+        (request.version !== undefined && (typeof request.version !== 'string' || request.version.length > 64))) return fail(400,'Invalid request');
     if (this.active >= 8) return fail(429,'Vault busy');
     const allowed = () => !this.closed && ('token' in grant ? this.config.share === grant : this.config.grants.includes(grant));
     this.active++;
@@ -189,7 +202,7 @@ export class VaultMcp {
     if (local && this.config.local) {
       this.localState = '正在监听';
       const port = this.config.port;
-      const server = this.server = createServer({requestTimeout:15000, headersTimeout:10000}, mcpHttp(r => this.dispatch(r,'local'), port));
+      const server = this.server = createServer({requestTimeout:15000, headersTimeout:10000}, mcpHttp(r => this.dispatch(r,'local'), port, token => this.authorizeToken(token) ? undefined : fail(401, 'Invalid agent credential')));
       server.on('error', () => { if (this.server === server) { this.localState = '监听失败，请检查端口'; this.notify(); } });
       server.listen(port,'127.0.0.1', () => { if (this.server === server) { this.localState = '已就绪'; this.notify(); } });
     }
@@ -202,19 +215,19 @@ export class VaultMcp {
     let ws:WebSocket;
     try {
       const url = deviceAddress(this.config.url);
-      if (this.config.caPem) {
-        const Socket = require('ws');
-        ws = new Socket(url, {ca: this.config.caPem, maxPayload: 262144, perMessageDeflate: false});
-        ws.onerror = () => {}; // The close event drives reconnection.
-      } else {
-        ws = new WebSocket(url);
-      }
+      const Socket = require('ws');
+      ws = new Socket(url, {maxPayload: 262144, perMessageDeflate: false, ...(this.config.caPem ? {ca: this.config.caPem} : {})});
+      ws.onerror = () => {}; // The close event drives reconnection.
       this.socket = ws;
     }
     catch { this.remoteState = '连接失败，请检查中继地址'; this.notify(); return; }
     let ready = false;
     const timeout = setTimeout(() => ws.close(), 10000);
-    ws.onopen = () => { if (this.socket === ws) ws.send(JSON.stringify({key:this.config.deviceKey,grants:relayHashes(this.config)})); };
+    ws.onopen = () => {
+      if (this.socket !== ws) return;
+      try { ws.send(JSON.stringify({key:this.config.deviceKey,grants:relayHashes(this.config)})); }
+      catch { ws.close(); }
+    };
     ws.onmessage = async e => {
       if (this.socket !== ws) return;
       try {
@@ -234,6 +247,7 @@ export class VaultMcp {
       this.socket = undefined;
       this.remoteState = event.code === 1008 ? '设备认证失败或已有设备在线' : '等待重连';
       this.notify();
+      if (event.code === 1008) return;
       const next = ready ? 1000 : Math.min(delay * 2, 30000);
       this.retry = setTimeout(() => this.connect(next), next);
     };

@@ -100,7 +100,7 @@ export class McpSettings extends Modal {
         const saved = service.config;
         await service.configure({local, remote, port: Number(port), url,
           deviceKey: key || (saved.url === url ? saved.deviceKey : ''),
-          caPem: caPem ?? (saved.url === url ? saved.caPem : undefined)}, folder, writeFolder, pdf);
+          caPem: caPem === undefined ? (saved.url === url ? saved.caPem : undefined) : (caPem || undefined)}, folder, writeFolder, pdf);
         caPem = undefined;
         key = '';
         keyInput.value = '';
@@ -198,7 +198,7 @@ export class McpSettings extends Modal {
       updateIndicators(service.localState, service.remoteState);
       const ready = !!saved.share && saved.share.folder === folder && (saved.share.writeFolder ?? '') === writeFolder && !!saved.share.pdf === pdf;
       localRow(local, ready && saved.local && Number(port) === saved.port);
-      remoteRow(remote, ready && saved.remote && saved.url === url && (caPem === undefined || caPem === saved.caPem) && (!key || key === saved.deviceKey));
+      remoteRow(remote, ready && saved.remote && saved.url === url && (caPem === undefined || (caPem || undefined) === (saved.caPem || undefined)) && (!key || key === saved.deviceKey));
       credentials.toggle(!!saved.share);
     }
     this.unsubscribe = service.watch(refresh);

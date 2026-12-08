@@ -1,4 +1,5 @@
-import { App, ButtonComponent, Editor, EditorPosition, MarkdownFileInfo, Notice, Plugin, parseYaml, requestUrl, setIcon } from "obsidian";
+import { App, ButtonComponent, Editor, EditorPosition, MarkdownFileInfo, Notice, Plugin, parseYaml, setIcon } from "obsidian";
+import { assertSafePublicUrl, httpText } from "../net";
 
 interface Card { url: string; title: string; description?: string; host?: string; favicon?: string; image?: string; }
 
@@ -64,10 +65,16 @@ function inputUrl(text: string) {
   return webUrl(value);
 }
 
-async function fetchCard(url: string): Promise<string> {
-  const res = await requestUrl({url, throw: false});
-  if (res.status < 200 || res.status >= 300) throw Error("HTTP " + res.status);
-  const doc = new DOMParser().parseFromString(res.text, "text/html");
+const MAX_CARD_HTML = 2 * 1024 * 1024;
+
+async function fetchCard(url: string, requirePublic = false): Promise<string> {
+  if (requirePublic) await assertSafePublicUrl(url);
+  const res = await httpText(url, { method: "GET" }, { timeoutMs: 10000, retries: 0 });
+  if (!res.ok) throw Error("HTTP " + res.status);
+  const ctype = (res.headers && (res.headers["content-type"] || res.headers["Content-Type"])) || "";
+  if (ctype && !/(?:text\/html|application\/xhtml\+xml)/i.test(ctype)) throw Error("非网页内容");
+  const html = res.text.length > MAX_CARD_HTML ? res.text.slice(0, MAX_CARD_HTML) : res.text;
+  const doc = new DOMParser().parseFromString(html, "text/html");
   const meta = (selector: string) => doc.querySelector(selector)?.getAttribute("content")?.trim();
   const title = meta('meta[property="og:title"]') || doc.querySelector("title")?.textContent.trim();
   if (!title) throw Error("网页没有标题");
@@ -102,11 +109,11 @@ function urlsIn(text: string) {
   return urls.every(Boolean) ? urls : [];
 }
 
-async function enhance(editor: Editor, info: MarkdownFileInfo, target: Target, urls: string[]) {
+async function enhance(editor: Editor, info: MarkdownFileInfo, target: Target, urls: string[], requirePublic = false) {
   const file = info.file, original = editor.getValue();
   try {
     const cards: string[] = [];
-    for (const url of urls) cards.push(await fetchCard(url));
+    for (const url of urls) cards.push(await fetchCard(url, requirePublic));
     if (info.file !== file || editor.getValue() !== original) { new Notice("文档已更改，原链接已保留。"); return; }
     const before = target.from.ch > 0 ? "\n" : "";
     editor.replaceRange(before + cards.join("\n\n") + "\n", target.from, target.to);
@@ -117,14 +124,14 @@ function canEnhancePaste(text: string) {
   const url = inputUrl(text);
   return url && !/\.(?:png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i.test(new URL(url).pathname) ? url : undefined;
 }
-function paste(editor: Editor, info: MarkdownFileInfo, text: string) {
+function paste(editor: Editor, info: MarkdownFileInfo, text: string, autoPaste = false) {
   if (!text) return;
   const from = editor.getCursor("from");
-  const start = editor.posToOffset(from);
   editor.replaceSelection(text);
+  const to = editor.getCursor("to");
   const url = canEnhancePaste(text);
   if (url && navigator.onLine !== false) {
-    void enhance(editor, info, {from, to: editor.offsetToPos(start + text.length), text}, [url]);
+    void enhance(editor, info, {from, to, text}, [url], autoPaste);
   }
 }
 
@@ -159,6 +166,6 @@ export function registerCardLinks(plugin: Plugin, options: {cardMenu: boolean; c
     const text = evt.clipboardData?.getData("text/plain") || "";
     if (!canEnhancePaste(text)) return;
     evt.preventDefault();
-    paste(editor, info, text);
+    paste(editor, info, text, true);
   }));
 }
