@@ -1,6 +1,6 @@
 {
   "name": "ai-reader",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Unified Obsidian workspace and AI reading plugin",
   "main": "main.js",
   "scripts": {

@@ -6,6 +6,7 @@ import { mkdir, realpath, readFile } from 'fs/promises';
 import { homedir } from 'os';
 import { join, dirname } from 'path';
 import { probeEndpoint } from '../home-mcp';
+import { isPrivateIP } from '../../net';
 import { writeAtomicJson } from '../local-reader-settings';
 import type { Envelope, ToolEvent } from './protocol';
 import { inside, safePath, validWriteFolder, vaultRootScope } from './scope';
@@ -31,7 +32,9 @@ const sameHash = (a: string, b: string) => a.length === 64 && b.length === 64 &&
 
 export function deviceAddress(raw: string) {
   const url = new URL(raw);
-  if (url.protocol !== 'wss:' && !(url.protocol === 'ws:' && url.hostname === '127.0.0.1')) throw Error(ui("中继地址须使用 wss://，本机测试可用 ws://127.0.0.1", "Use wss:// for the relay, or ws://127.0.0.1 for local testing."));
+  if (url.protocol !== 'wss:' && !(url.protocol === 'ws:' && (url.hostname === '127.0.0.1' || isPrivateIP(url.hostname)))) {
+    throw Error(ui("中继地址须使用 wss://，本机或内网 IP 可用 ws://", "Use wss:// for the relay, or ws:// for localhost and private LAN IPs."));
+  }
   if (url.pathname !== '/device' || url.username || url.password || url.search || url.hash) throw Error(ui("请填写以 /device 结尾的中继地址", "Enter a relay URL ending in /device."));
   return url.href;
 }
