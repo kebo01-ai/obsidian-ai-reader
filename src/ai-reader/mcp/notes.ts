@@ -19,13 +19,14 @@ function page(text: string, offset: number, limit = pageSize) {
   return {text:text.slice(offset, end), nextOffset:truncated ? end : null, truncated};
 }
 
-function searchableText(text: string) {
+function searchableText(text: string, isExcalidraw = false) {
   let fence = '';
   const lines = [];
   for (const line of text.split(/\r?\n/)) {
+    if (isExcalidraw && /^#{1,6}\s+Drawing\s*$/i.test(line)) break;
     const marker = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
-      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = '';
+      if (marker && marker[1].startsWith(fence) && !marker[2].replace(/%%/g, '').trim()) fence = '';
     } else if (marker) fence = marker[1];
     else if (!/[A-Za-z\d+/=]{100,}/.test(line)) lines.push(line);
   }
@@ -438,7 +439,7 @@ export class SharedNotes {
         continue;
       }
       let text: string;
-      try { text = searchableText(await this.read(path)); } catch { continue; }
+      try { text = searchableText(await this.read(path), path.toLowerCase().endsWith('.excalidraw.md')); } catch { continue; }
       const at = text.toLowerCase().indexOf(term);
       if (at >= 0 || i < named) hits.push({path, matchedBy, snippet:text.slice(Math.max(0, at - 50), Math.max(0, at) + 150)});
     }

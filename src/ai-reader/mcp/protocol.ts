@@ -5,8 +5,9 @@ import { SharedNotes } from './notes';
 
 export interface Envelope {token:string; body:string; accept:string; version?:string}
 const {version} = require('../../../manifest.json') as {version:string};
-const offset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0);
-const path = z.string().min(1).max(1024).describe('Vault-relative Markdown path from search_notes');
+const offset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).describe('Character offset to resume from (use nextOffset from the previous response)');
+const cursor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).describe('Pagination cursor (use nextCursor from the previous response)');
+const path = z.string().min(1).max(1024).describe('Vault-relative Markdown path (e.g. Papers/Note.md)');
 const annotations = {readOnlyHint:true, destructiveHint:false, openWorldHint:false};
 
 export interface ToolEvent {tool:string; ms:number; outcome:'ok' | 'error'; reason?:string; count?:number; nextCursor?:number | null}
@@ -35,56 +36,64 @@ export async function serveRequest(request: Envelope, notes: SharedNotes, onRead
     }
   }
 
-  const mcp = new McpServer({name:'ai-reader', version});
+  const instructions = [
+    'Scoped Obsidian vault MCP server for Markdown notes' + (notes.pdfEnabled ? ' and PDFs' : '') + '.',
+    'For known titles or filenames, call search_notes with mode="path". For content search, follow nextCursor until complete=true (total is null while incomplete).',
+    'Use get_document_context to inspect a note outline/links or PDF backlinks, then read_section with a heading or 1-based line number.',
+    notes.writeFolder
+      ? 'Edits apply only inside ' + notes.writeFolder + ', require the latest whole-note etag from a read/edit, and support dry_run=true. Missing and out-of-scope paths both return "Note unavailable in this share".'
+      : 'Read-only access. Missing and out-of-scope paths both return "Note unavailable in this share".',
+  ].join(' ');
+  const mcp = new McpServer({name:'ai-reader', version}, {instructions});
   mcp.registerTool('list_notes', {description:'List accessible Markdown paths under a vault-relative folder prefix, recursively. Follow nextCursor until complete.',
-    annotations, inputSchema:{prefix:z.string().trim().min(1).max(1024).optional(), cursor:offset}},
+    annotations, inputSchema:{prefix:z.string().trim().min(1).max(1024).optional().describe('Vault-relative folder prefix (omit to list from share root)'), cursor}},
     a => result('list_notes', notes.listNotes(a.prefix,a.cursor)));
   mcp.registerTool('search_notes', {description:'Search shared Markdown paths and content. File names are ranked first. Use mode=path for a known title. Continue until complete=true before reporting no match. An empty incomplete page is not a negative result. total is null when the complete match count is unknown. Fenced code and encoded payloads are excluded from content search.',
-    annotations, inputSchema:{query:z.string().trim().min(1).max(256), cursor:offset, mode:z.enum(['all','path']).default('all'), folder:z.string().trim().min(1).max(1024).optional().describe('Vault-relative subtree, e.g. Reading/Papers/notes')}}, a => result('search_notes', notes.search(a.query, a.cursor, a.mode, a.folder)));
+    annotations, inputSchema:{query:z.string().trim().min(1).max(256).describe('Case-insensitive search query'), cursor, mode:z.enum(['all','path']).default('all').describe('"path" matches filenames/paths only; "all" also searches note text'), folder:z.string().trim().min(1).max(1024).optional().describe('Vault-relative subtree, e.g. Reading/Papers/notes')}}, a => result('search_notes', notes.search(a.query, a.cursor, a.mode, a.folder)));
   mcp.registerTool('get_document_context', {description:'Look up a shared document by exact vault-relative path. For a PDF, backlinks find notes citing it. For Markdown, inspect its note type, outline, and one-hop links. Use heading line numbers with read_section. Continue with nextCursor for more entries.',
-    annotations, inputSchema:{path:z.string().min(1).max(1024), cursor:offset}},
+    annotations, inputSchema:{path:z.string().min(1).max(1024).describe('Exact vault-relative path to a shared Markdown note or PDF'), cursor}},
     a => result('get_document_context', notes.context(a.path, a.cursor), onRead));
   mcp.registerTool('read_note', {description:'Read a Markdown note and its whole-note etag. Continue with nextOffset when present.',
     annotations, inputSchema:{path, offset}}, a => result('read_note', notes.note(a.path, a.offset), onRead));
   mcp.registerTool('read_section', {description:'Read a Markdown section by unique heading text or its one-based heading line. Returns a whole-note etag, one-based source line and nextOffset.',
-    annotations, inputSchema:{path, heading:z.string().min(1).max(512).optional(), line:z.number().int().positive().optional(), offset}}, a => result('read_section', notes.section(a.path, a.heading, a.offset, a.line), onRead));
+    annotations, inputSchema:{path, heading:z.string().min(1).max(512).optional().describe('Exact heading text (without leading #); omit if using line'), line:z.number().int().positive().optional().describe('1-based heading line number from get_document_context (disambiguates duplicate headings)'), offset}}, a => result('read_section', notes.section(a.path, a.heading, a.offset, a.line), onRead));
   if (notes.pdfEnabled) {
     mcp.registerTool('list_pdfs', {description:'Find shared PDFs by filename or path. Continue with nextCursor.',
-      annotations, inputSchema:{query:z.string().trim().max(256).default(''), cursor:offset}},
+      annotations, inputSchema:{query:z.string().trim().max(256).default('').describe('Case-insensitive filename or path substring (empty lists all)'), cursor}},
       a => result('list_pdfs', notes.listPdfs(a.query, a.cursor)));
-    const pdfPath = z.string().min(1).max(1024);
+    const pdfPath = z.string().min(1).max(1024).describe('Vault-relative PDF path from list_pdfs');
     const pageNumber = z.number().int().positive();
     mcp.registerTool('read_pdf', {description:'Read PDF text (32 MiB file limit). Supply page (default 1) or pages (1–12 distinct page numbers). maxChars bounds the entire response text. For pages, pass next.pages and next.offset to resume.',
-      annotations, inputSchema:{path:pdfPath,page:pageNumber.optional(),pages:z.array(pageNumber).min(1).max(12).optional(),offset,maxChars:z.number().int().min(1).max(24000).default(12000)}},
+      annotations, inputSchema:{path:pdfPath,page:pageNumber.optional().describe('Single 1-based page number to read (default 1; mutually exclusive with pages)'),pages:z.array(pageNumber).min(1).max(12).optional().describe('1 to 12 distinct 1-based page numbers to read in one call'),offset,maxChars:z.number().int().min(1).max(24000).default(12000).describe('Maximum total characters returned across requested pages (1–24000, default 12000)')}},
       a => result('read_pdf', notes.readPdf(a.path,a.page,a.offset,a.pages,a.maxChars), onRead));
     mcp.registerTool('search_pdf',{description:'Search the PDF text layer for a literal phrase. Returns page numbers and snippets. Scans up to 12 pages per call; pass nextPage as startPage until complete.',
-      annotations,inputSchema:{path:pdfPath,query:z.string().trim().min(1).max(256),startPage:pageNumber.default(1)}},
+      annotations,inputSchema:{path:pdfPath,query:z.string().trim().min(1).max(256).describe('Literal case-insensitive phrase to search in the PDF text layer'),startPage:pageNumber.default(1).describe('1-based page number to start scanning from (pass nextPage to continue)')}},
       a => result('search_pdf',notes.searchPdf(a.path,a.query,a.startPage),onRead));
   }
   if (notes.writeFolder) {
     const scope = ' Writable scope: ' + notes.writeFolder + ' (vault-relative Markdown notes).';
     const writePath = z.string().min(1).max(1024).describe('Vault-relative Markdown path in the writable folder');
     const etag = z.string().regex(/^[a-f0-9]{64}$/).describe('Latest whole-note etag from a read or edit');
-    const content = z.string().min(1).max(30000);
+    const content = z.string().min(1).max(30000).describe('Markdown text to write (up to 30000 chars)');
     const anchor = z.string().min(1).max(30000).describe('Exact, unique text including whitespace');
     const dry_run = z.boolean().default(false).describe('Preview the change without writing; diff excerpts are bounded');
     const edit = {path:writePath, etag, dry_run};
     const add = {readOnlyHint:false, destructiveHint:false, openWorldHint:false};
     const remove = {...add, destructiveHint:true};
     mcp.registerTool('create_note', {description:'Create a Markdown note in an existing folder. Existing files are refused.' + scope,
-      annotations:add, inputSchema:{path:writePath, content:z.string().max(30000), dry_run}}, a => result('create_note', notes.create(a.path, a.content, a.dry_run)));
+      annotations:add, inputSchema:{path:writePath, content:z.string().max(30000).describe('Initial Markdown content (up to 30000 chars)'), dry_run}}, a => result('create_note', notes.create(a.path, a.content, a.dry_run)));
     mcp.registerTool('append_to_section', {description:'Append a block at the end of a unique heading and its subsections.' + scope,
-      annotations:add, inputSchema:{...edit, heading:z.string().min(1).max(512), content}},
+      annotations:add, inputSchema:{...edit, heading:z.string().min(1).max(512).describe('Exact unique heading text (without leading #)'), content}},
       a => result('append_to_section', notes.append(a.path, a.etag, a.heading, a.content, a.dry_run)));
     mcp.registerTool('insert_text', {description:'Insert literal text immediately before or after a unique anchor. Include any desired newlines.' + scope,
-      annotations:add, inputSchema:{...edit, anchor, position:z.enum(['before','after']), content}},
+      annotations:add, inputSchema:{...edit, anchor, position:z.enum(['before','after']).describe('Insert immediately before or after anchor'), content}},
       a => result('insert_text', notes.editText(a.path, a.etag, a.anchor, a.position, a.content, a.dry_run)));
     mcp.registerTool('replace_text', {description:'Replace one exact, unique passage atomically using the latest etag.' + scope,
       annotations:remove, inputSchema:{...edit, anchor, content}}, a => result('replace_text', notes.editText(a.path, a.etag, a.anchor, 'replace', a.content, a.dry_run)));
     mcp.registerTool('delete_text', {description:'Remove a unique literal selection from a note.' + scope,
       annotations:remove, inputSchema:{...edit, text:anchor}}, a => result('delete_text', notes.editText(a.path, a.etag, a.text, 'delete', '', a.dry_run)));
     mcp.registerTool('delete_section',{description:'Remove an entire Markdown section including its heading and subsections. Use a one-based heading line to disambiguate.' + scope,
-      annotations:remove,inputSchema:{...edit,heading:z.string().min(1).max(512).optional(),line:z.number().int().positive().optional()}},
+      annotations:remove,inputSchema:{...edit,heading:z.string().min(1).max(512).optional().describe('Exact heading text (without leading #); omit if using line'),line:z.number().int().positive().optional().describe('1-based heading line number from get_document_context')}},
       a => result('delete_section',notes.deleteSection(a.path,a.etag,a.heading,a.line,a.dry_run)));
     mcp.registerTool('delete_range',{description:'Delete from one unique literal anchor through another, including both anchors.' + scope,
       annotations:remove,inputSchema:{...edit,from_anchor:anchor,to_anchor:anchor}},
