@@ -27,7 +27,7 @@
 
 - **带引用的文档问答与批注**：支持 Markdown 与文本型 PDF，支持整篇问答、划词追问与按章节深读（含长表与公式）；点引用回原文核对，一键 **应用划线** 或运行 **阅读并标注文档** 批量写入批注（可随时撤销），对话可导出为 Markdown。
 - **Vault MCP 服务**：将指定目录或整库安全暴露给外部 Agent（Claude Code / Codex 等），支持本机 HTTP 与自托管远程中继，按目录隔离读写权限与 PDF 访问。
-- **研究首页与小组件**：手绘最近文档书本、活动热图（知识脉冲）、置顶网址、Obsidian 原生 Bases 书架、Ray 集群与 MCP 状态面板。
+- **研究首页与小组件**：手绘最近文档书本、活动热图（知识脉冲）、置顶网址、Obsidian 原生 Bases 书架与 MCP 状态面板。
 - **一体化工作台**：内置 Make.md Spaces/属性/视图与托管版 Editing Toolbar（含表格、高亮、Callout、链接卡片等编辑命令），可与 Canvas、Excalidraw 及 Notebook Navigator 协同使用。
 
 ---
@@ -106,7 +106,6 @@ npm run deploy -- --vault "/path/to/your/vault"
 | **知识脉冲** (`pulse`) | 按日期统计笔记与对话更新时间的热图，可按文件夹筛选 |
 | **置顶网址** (`pins`) | 快捷外链集合，支持在面板内增删排序 |
 | **Bases 数据库** | 嵌入库内 `.base` 视图（如 `![[Bases/工作台.base#最近更新]]`） |
-| **Ray 集群** (`ray`) | 刷新查看在线节点 CPU/GPU 与调度配额、打开 Dashboard 或复制入群命令 |
 | **MCP 状态** (`mcp`) | 显示本机 MCP 与远程中继连接状态，提供配置快捷入口 |
 
 示例——在项目笔记中嵌入单目录活动热图：

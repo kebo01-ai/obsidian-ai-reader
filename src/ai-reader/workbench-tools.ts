@@ -44,7 +44,7 @@ export class WorkbenchFilePicker extends FuzzySuggestModal<TFile> {
 
 interface Tool { label: string; detail: string; icon: string; run: () => unknown }
 
-const widgetNames = { ...homeWidgetTitles, pins: "置顶网址", base: "Bases 数据库", desk: "本机资料与 MCP", ray: "Ray 集群", mcp: "MCP 状态" };
+const widgetNames = { ...homeWidgetTitles, pins: "置顶网址", base: "Bases 数据库", desk: "本机资料与 MCP", mcp: "MCP 状态" };
 type WidgetChoice = keyof typeof widgetNames;
 
 class HomeWidgetPicker extends FuzzySuggestModal<WidgetChoice> {

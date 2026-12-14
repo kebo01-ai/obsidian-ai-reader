@@ -153,13 +153,16 @@ export class McpSettings extends Modal {
           } catch (error) { new Notice(ui("复制失败：", "Copy failed: ") + error.message); }
         });
       });
-      return (visible: boolean, saved: boolean) => {
+      let lastState: string | undefined;
+      return (visible: boolean, saved: boolean, state: string) => {
         row.settingEl.toggle(visible);
         const next = visible && saved;
-        if (enabled !== next || snapshot !== service.config) {
+        // A reconnect or drop makes any earlier test result stale.
+        if (enabled !== next || snapshot !== service.config || lastState !== state) {
           running?.abort(); running = undefined;
           enabled = next;
           snapshot = service.config;
+          lastState = state;
           result.setText(enabled ? '' : ui("保存连接后可测试", "Save the connection to test it."));
           delete result.dataset.state;
         }
@@ -197,8 +200,8 @@ export class McpSettings extends Modal {
       const saved = service.config;
       updateIndicators(service.localState, service.remoteState);
       const ready = !!saved.share && saved.share.folder === folder && (saved.share.writeFolder ?? '') === writeFolder && !!saved.share.pdf === pdf;
-      localRow(local, ready && saved.local && Number(port) === saved.port);
-      remoteRow(remote, ready && saved.remote && saved.url === url && (caPem === undefined || (caPem || undefined) === (saved.caPem || undefined)) && (!key || key === saved.deviceKey));
+      localRow(local, ready && saved.local && Number(port) === saved.port, service.localState);
+      remoteRow(remote, ready && saved.remote && saved.url === url && (caPem === undefined || (caPem || undefined) === (saved.caPem || undefined)) && (!key || key === saved.deviceKey), service.remoteState);
       credentials.toggle(!!saved.share);
     }
     this.unsubscribe = service.watch(refresh);

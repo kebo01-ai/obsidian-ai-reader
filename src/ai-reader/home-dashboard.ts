@@ -10,7 +10,6 @@ import { parseHomeWidget } from "./home-widget-config";
 import { addHomeWidgetEditButton, prepareHomeWidgetEdit } from "./home-widget-editor";
 import { Pin, readPins, updatePins } from "./home-pins";
 import { openPrivateHome } from "./home-private";
-import { HomeRay } from "./home-ray";
 import { localEndpoint, probeMcp } from "./home-mcp";
 
 function iconButton(parent: HTMLElement, icon: string, label: string) {
@@ -226,13 +225,6 @@ export function registerHomeDashboard(plugin: MakeMDPlugin) {
     const mode = source.trim();
     if (mode.startsWith("<!-- ai-reader:pins -->")) {
       renderShortcuts(el, source, plugin.app, file, ctx);
-      return;
-    }
-    if (mode.split(/\r?\n/, 1)[0] === "ray") {
-      ctx.addChild(new HomeRay(el, plugin.app, source, async () => {
-        const apply = prepareHomeWidgetEdit(await plugin.app.vault.read(file), source, ctx.getSectionInfo(el));
-        return async updated => { await plugin.app.vault.process(file, current => apply(current, updated)); };
-      }));
       return;
     }
     if (!mode || mode === "desk" || mode === "mcp") {

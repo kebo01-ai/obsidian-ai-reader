@@ -129,37 +129,6 @@ module.exports = async ({runHomePreviewChecks, readPins, updatePins, validatePin
     }});
     assert.equal(root.querySelectorAll(".air-studio-activity").length, embedded ? 1 : 0);
   }
-  // Read-only Dashboard behind a reverse proxy; hardware and scheduler capacities diverge.
-  const rows = [4,8,256,176,8,176].map((cpu,i) => ({
-    hostname:'node'+i+'.example.test', ip:'10.0.0.'+i, cpus:[cpu,2],
-    gpus:Array(i === 3 || i === 5 ? 8 : 0).fill({}),
-    raylet:{state:'ALIVE',isHeadNode:i===0, resourcesTotal:{CPU:i===0 ? 4 : 8}},
-  }));
-  const requests = [];
-  const dashboard = http.createServer((req,res) => {
-    requests.push([req.method,req.url]);
-    res.end(JSON.stringify({result:true,data:{summary:[...rows,{raylet:{state:'DEAD'}}]}}));
-  });
-  await new Promise(resolve=>dashboard.listen(0,'127.0.0.1',resolve));
-  try {
-    const root = document.createElement('div');
-    HTMLElement.prototype.setText = function(text) { this.textContent = text; };
-    processor('ray\ndashboard: http://127.0.0.1:'+dashboard.address().port+'/ray/',root,{sourcePath:file.path,addChild:x=>x.onload()});
-    assert.deepEqual(requests,[]);
-    const refresh = root.querySelector('button[aria-label="刷新节点"]');
-    await refresh.onclick();
-    assert.deepEqual(requests,[['GET','/ray/nodes?view=summary']]);
-    const metricRows = () => [...root.querySelectorAll('.air-ray-metric')].map(group => ['dt','dd span','dd small'].map(selector => group.querySelector(selector).textContent));
-    assert.deepEqual(metricRows(), [['逻辑 CPU','628','Ray 调度配额 44'],['可见 GPU','16','Ray 调度配额 0']]);
-    assert.equal(root.querySelector('.air-ray-node-count').textContent,'6');
-    const details = root.querySelector('details');
-    details.open = true; details.ontoggle();
-    assert.equal(details.querySelectorAll('tbody tr').length,6);
-    assert.equal(details.querySelector('.air-ray-node-name').title,'node0.example.test');
-    assert.equal(details.querySelectorAll('thead th').length,3);
-    delete rows[1].gpus; await refresh.onclick();
-    assert.equal(metricRows()[1][1],'未完整上报');
-  } finally {dashboard.closeAllConnections(); await new Promise(r=>dashboard.close(r));}
   const shortcuts = document.createElement("div");
   const many = Array.from({length: 7}, (_,i) => validatePin("Site "+i, "https://example.org/"+i));
   const saved = updatePins(note, original, many);
