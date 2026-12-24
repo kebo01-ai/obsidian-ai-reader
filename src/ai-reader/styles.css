@@ -62,7 +62,8 @@
 .air-root .air-starter:hover { background: var(--mk-ui-background-selected); }
 .air-msg { flex: none; width: min(100%, 76ch); min-width: 0; align-self: center; }
 .air-msg-user { display: flex; justify-content: flex-end; }
-.air-bubble { min-width: 0; overflow-wrap: anywhere; }
+.air-bubble { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.air-bubble :is(button, summary) { user-select: none; -webkit-user-select: none; }
 .air-msg-user .air-bubble { max-width: 92%; border-radius: 13px 13px 4px 13px; padding: 8px 12px; background: var(--air-bubble); white-space: pre-wrap; }
 .air-msg-assistant .air-bubble { font-family: var(--font-text); font-size: calc(var(--font-text-size, 16px) * .94); line-height: 1.6; }
 .air-byline { display: flex; align-items: center; gap: 6px; margin-block-end: 7px; font: 600 var(--font-ui-smaller)/1.4 var(--font-interface); color: var(--air-muted); }

@@ -1,7 +1,7 @@
 import { getAbstractFileAtPath } from "adapters/obsidian/utils/file";
 import { transformPath } from "core/export/treeHelpers";
 import MakeMDPlugin from "main";
-import { FileView, TFile, ViewStateResult, WorkspaceLeaf } from "obsidian";
+import { FileSystemAdapter, FileView, TFile, ViewStateResult, WorkspaceLeaf } from "obsidian";
 export const HTML_FILE_VIEWER_TYPE = "mk-html-view";
 export const ICON = "sheets-in-box";
 
@@ -76,7 +76,45 @@ export class HTMLFileViewer extends FileView {
     this.plugin.superstate.ui.openPath(resolvedPath);
   };
 
+  private setTitle(text: string) {
+    if (!text) return;
+    this.leaf.tabHeaderInnerTitleEl.innerText = text;
+    //@ts-ignore
+    this.leaf.view.titleEl = text;
+    //@ts-ignore
+    const title = this.leaf.view.headerEl?.querySelector(".view-header-title") as HTMLElement | null;
+    if (title) title.innerText = text;
+  }
+
+  // Electron <webview> runs the page in its own process without Node or vault access,
+  // and resolves relative CSS/JS/images against the file's real location.
+  private loadWebview(file: TFile): boolean {
+    const adapter = this.plugin.app.vault.adapter;
+    if (!(adapter instanceof FileSystemAdapter) || !window.customElements?.get("webview")) return false;
+    const { pathToFileURL } = require("url") as typeof import("url");
+    const webview = document.createElement("webview") as HTMLElement & { reload(): void };
+    webview.setAttribute("src", pathToFileURL(adapter.getFullPath(file.path)).href);
+    webview.setAttribute("style", "width: 100%; height: 100%; border: 0;");
+    webview.addEventListener("page-title-updated", (event: Event & { title?: string }) => this.setTitle(event.title));
+    this.contentEl.empty();
+    this.contentEl.style.padding = "0";
+    this.contentEl.appendChild(webview);
+    this.reloadWebview = () => webview.reload();
+    return true;
+  }
+  private reloadWebview?: () => void;
+
+  onload() {
+    super.onload();
+    // Show edits to the HTML file without reopening the tab.
+    this.registerEvent(this.plugin.app.vault.on("modify", (changed) => {
+      if (changed === this.file) this.reloadWebview?.();
+    }));
+  }
+
   async loadFile(file: TFile) {
+    this.reloadWebview = undefined;
+    if (this.loadWebview(file)) return;
     const htmlString = await this.plugin.app.vault.read(file);
     const iframe = document.createElement("iframe");
     iframe.width = "100%";
