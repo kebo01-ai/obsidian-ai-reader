@@ -59,3 +59,6 @@ export { prepareHomeWidgetEdit } from "../src/ai-reader/home-widget-editor";
 export { recentAtlasEntries } from "../src/ai-reader/reading-atlas";
 export { ChatHistoryCache } from "../src/ai-reader/chat-history-cache";
 export { VaultMcp } from "../src/ai-reader/mcp/service";
+export { LatexLockManager } from "../src/ai-reader/latex/locks";
+export { LatexProjectManager, parseLatexOutline } from "../src/ai-reader/latex/projects";
+export { parseLatexLog } from "../src/ai-reader/latex/compiler";

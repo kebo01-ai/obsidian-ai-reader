@@ -41,7 +41,7 @@ export function recentAtlasEntries(app: App, home: TFile, folder?: string): Atla
   for (const path of paths) {
     if (!path || !homeWidgetIncludesPath(path, folder)) continue;
     const file = app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile) || file === home || !["md", "pdf", "canvas"].includes(file.extension)) continue;
+    if (!(file instanceof TFile) || file === home || !["md", "pdf", "canvas", "tex"].includes(file.extension)) continue;
     result.push({file, path, label: file.name});
     if (result.length === 3) break;
   }
@@ -159,7 +159,9 @@ function renderReadingAtlas(host: HTMLElement, app: App, home: TFile, entries: A
     element(link, "circle", {cx:"229", cy:String(y), r:index === 0 ? "4" : "3.2", fill:index === 0 ? accent : paper, stroke:accent, "stroke-width":"1.4"});
     element(link, "text", {x:"241", y:String(y+4), fill:ink, "font-weight":"600", "font-size":"15"},
       fitLabel(label, ctx, 235, "600 15px system-ui"));
-    const format = file.extension === "md" ? "Markdown" : file.extension.toUpperCase();
+    const format = file.extension === "md" ? "Markdown"
+      : file.extension === "tex" ? "LaTeX"
+      : file.extension.toUpperCase();
     const folder = file.parent?.isRoot() ? "" : file.parent?.name;
     const subtitle = folder ? format + " · " + folder : format;
     element(link, "text", {x:"241", y:String(y+20), fill:detail, "font-size":"11", "data-format":format},

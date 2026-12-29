@@ -80,19 +80,30 @@ export default class AIReaderPlugin {
     this.markdownBlocks = new MarkdownBlocks(this.app.vault, this.persist);
     this.host.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new AIReaderView(leaf, this));
     this.host.registerEvent(this.app.vault.on("modify", file => {
-      if (file instanceof TFile && file.extension === "md") this.markdownBlocks.invalidate(file);
+      if (file instanceof TFile && ["md", "tex"].includes(file.extension.toLowerCase())) this.markdownBlocks.invalidate(file);
     }));
+    const activeDocumentFile = (): TFile | null => {
+      const active = this.app.workspace.getActiveFile();
+      if (active) return active;
+      const leaf = this.app.workspace.activeLeaf;
+      if (leaf?.view?.getViewType() === "ai-reader-latex-studio") {
+        const f = (leaf.view as any).getActiveVaultFile?.() ?? (leaf.view as any).file;
+        if (f && typeof f.path === "string" && typeof f.extension === "string") return f as TFile;
+      }
+      return null;
+    };
     const openPanel = () => {
-      const file = this.app.workspace.getActiveFile();
-      return this.activateView(file?.extension.toLowerCase() === "pdf" ? file : undefined);
+      const file = activeDocumentFile();
+      const ext = file?.extension.toLowerCase();
+      return this.activateView(ext === "pdf" || ext === "tex" ? file! : undefined);
     };
     this.host.addRibbonIcon("bot", "AI 对话", openPanel);
 
     this.host.addCommand({ id: "open-panel", name: "打开 AI 对话面板", callback: openPanel });
     const documentCommand = (id: string, name: string, run?: (view: AIReaderView) => void) => {
       this.host.addCommand({id, name, checkCallback: checking => {
-        const file = this.app.workspace.getActiveFile();
-        if (!file || !["md", "pdf"].includes(file.extension.toLowerCase())) return false;
+        const file = activeDocumentFile();
+        if (!file || !["md", "pdf", "tex"].includes(file.extension.toLowerCase())) return false;
         if (!checking) void this.activateView(file).then(view => {
           if (view?.activePath() === file.path) run?.(view);
         });
@@ -103,7 +114,7 @@ export default class AIReaderPlugin {
     documentCommand("summarize", "总结当前文档", view => view.send("请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", {broad: true}));
     documentCommand("agent-annotate", "阅读并标注文档", view => view.agentAnnotate());
     this.host.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (file instanceof TFile && ["md","pdf"].includes(file.extension.toLowerCase())) {
+      if (file instanceof TFile && ["md", "pdf", "tex"].includes(file.extension.toLowerCase())) {
         menu.addItem(i => i.setTitle("问这篇文档").setIcon("bot").onClick(() => this.activateView(file)));
       }
     }));
@@ -164,7 +175,11 @@ export default class AIReaderPlugin {
   async activateView(file?: TFile): Promise<AIReaderView | null> {
     if (this.disposed) return null;
     const { workspace } = this.app;
-    const preferred = workspace.getActiveFile();
+    const activeLeafView = workspace.activeLeaf?.view;
+    const studioFile = activeLeafView?.getViewType() === "ai-reader-latex-studio"
+      ? ((activeLeafView as any).getActiveVaultFile?.() ?? (activeLeafView as any).file ?? null)
+      : null;
+    const preferred = workspace.getActiveFile() ?? studioFile;
     let leaf: WorkspaceLeaf | null = null;
     const existing = workspace.getLeavesOfType(VIEW_TYPE);
     if (existing.length) leaf = existing[0];

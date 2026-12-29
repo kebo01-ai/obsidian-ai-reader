@@ -34,11 +34,11 @@ export class McpSettings extends Modal {
     };
     const scope = section(ui("共享范围", "Sharing scope"));
     scope.addClass('air-scope-fields');
-    new Setting(scope).setName(ui("共享文件夹", "Shared folder")).setDesc(ui("输入 / 可共享整库 Markdown。", "Enter / to share Markdown across the vault.")).addText(t => {
+    new Setting(scope).setName(ui("共享文件夹", "Shared folder")).setDesc(ui("输入 / 可共享整库 Markdown，并同时启用共享范围内的 LaTeX Studio (LeafRS) 协作。", "Enter / to share Markdown across the vault and enable LaTeX Studio (LeafRS) collaboration within the shared scope.")).addText(t => {
       t.setPlaceholder(ui("选择或输入文件夹", "Choose or enter a folder")).setValue(folder).onChange(v => { folder = v.trim(); refresh(); });
       suggest(t.inputEl, path => safePath(path) && !inside(path, this.app.vault.configDir), () => true);
     });
-    new Setting(scope).setName(ui("可写文件夹", "Writable folder")).setDesc(ui("留空为只读。两个文件夹都填 /，持有共享令牌的客户端即可编辑整库 Markdown。", "Leave blank for read-only access. Set both folders to / to let clients with the token edit Markdown throughout the vault.")).addText(t => {
+    new Setting(scope).setName(ui("可写文件夹", "Writable folder")).setDesc(ui("留空为只读。两个文件夹都填 /，持有共享令牌的客户端即可编辑整库 Markdown 与 LaTeX 项目。", "Leave blank for read-only access. Set both folders to / to let clients with the token edit Markdown and LaTeX projects throughout the vault.")).addText(t => {
       t.setPlaceholder(ui("例如 MCP-Sandbox", "e.g. MCP-Sandbox")).setValue(writeFolder).onChange(v => { writeFolder = v.trim(); refresh(); });
       suggest(t.inputEl, path => validWriteFolder(path, folder, this.app.vault.configDir), () => folder === vaultRootScope);
     });

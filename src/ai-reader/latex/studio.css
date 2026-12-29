@@ -1,0 +1,1524 @@
+.air-latex-studio,
+.air-latex-modal,
+.air-latex-diff-modal,
+.air-leafrs-settings {
+  --latex-accent: var(--air-tone, #237467);
+  --latex-accent-soft: color-mix(in srgb, var(--latex-accent) 14%, transparent);
+  --latex-on-accent: var(--air-button-text, var(--air-paper, #ffffff));
+}
+
+.theme-dark .air-latex-studio,
+.theme-dark .air-latex-modal,
+.theme-dark .air-latex-diff-modal,
+.theme-dark .air-leafrs-settings {
+  --latex-accent: var(--air-tone, #84d4af);
+  --latex-accent-soft: color-mix(in srgb, var(--latex-accent) 16%, transparent);
+  --latex-on-accent: var(--air-button-text, var(--air-paper, #0d271f));
+}
+
+.air-latex-studio {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0 !important;
+  overflow: hidden;
+  font-family: var(--font-interface);
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+.air-latex-studio :is(button, select, input, [tabindex]):focus-visible,
+.air-latex-modal :is(button, select, input, [tabindex]):focus-visible,
+.air-latex-diff-modal :is(button, select, input, [tabindex]):focus-visible,
+.air-leafrs-settings :is(button, select, input, [tabindex]):focus-visible,
+.air-latex-template-card:focus-visible {
+  outline: 2px solid var(--latex-accent);
+  outline-offset: 2px;
+}
+
+/* --- Top Toolbar --- */
+.air-latex-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  flex-wrap: wrap;
+}
+
+.air-latex-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.air-latex-select {
+  height: 28px;
+  max-width: 220px;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  transition: border-color 120ms ease;
+}
+
+.air-latex-select:hover,
+.air-latex-select:focus {
+  border-color: var(--latex-accent);
+}
+
+.air-latex-select-sm {
+  max-width: 140px;
+}
+
+.air-latex-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.air-latex-btn:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.air-latex-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.air-latex-btn.is-primary {
+  background: var(--latex-accent);
+  border-color: var(--latex-accent);
+  color: var(--latex-on-accent);
+}
+
+.air-latex-btn.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--latex-accent) 86%, var(--text-normal));
+  color: var(--latex-on-accent);
+}
+
+.air-latex-btn.is-active {
+  border-color: color-mix(in srgb, var(--latex-accent) 30%, transparent);
+  color: var(--latex-accent);
+  background: var(--latex-accent-soft);
+}
+
+.air-latex-btn-icon svg,
+.air-latex-tab-icon svg,
+.air-latex-file-icon svg,
+.air-latex-search-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.air-latex-pane-toggle {
+  width: 28px !important;
+  height: 28px !important;
+  border: 1px solid transparent !important;
+}
+
+.air-latex-pane-toggle.is-active {
+  color: var(--text-normal);
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border) !important;
+}
+
+.air-latex-status-pill {
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 120ms ease;
+}
+
+.air-latex-status-pill:hover {
+  opacity: 0.85;
+}
+
+.air-latex-status-pill.is-ok {
+  background: color-mix(in srgb, var(--text-success) 15%, transparent);
+  color: var(--text-success);
+}
+
+.air-latex-status-pill.is-err {
+  background: color-mix(in srgb, var(--text-error) 16%, transparent);
+  color: var(--text-error);
+}
+
+/* --- Resizable 3-Pane Workspace --- */
+.air-latex-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.air-latex-workspace.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.air-latex-workspace.is-resizing .air-latex-pdf-frame {
+  pointer-events: none;
+}
+
+.air-latex-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: var(--air-sidebar-w, 248px);
+  flex: 0 0 auto;
+  background: var(--background-secondary);
+  min-height: 0;
+  min-width: 170px;
+  max-width: 480px;
+  overflow: hidden;
+}
+
+.air-latex-sidebar.is-collapsed,
+.air-latex-preview-pane.is-collapsed,
+.air-latex-splitter.is-collapsed {
+  display: none !important;
+}
+
+.air-latex-splitter {
+  flex: 0 0 5px;
+  width: 5px;
+  cursor: col-resize;
+  position: relative;
+  background: transparent;
+  z-index: 4;
+}
+
+.air-latex-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--background-modifier-border);
+  transition: background-color 140ms ease, width 140ms ease, left 140ms ease;
+}
+
+.air-latex-splitter:hover::after,
+.air-latex-splitter.is-dragging::after {
+  left: 1px;
+  width: 3px;
+  background: var(--latex-accent);
+}
+
+/* --- Sidebar Tabs --- */
+.air-latex-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+}
+
+.air-latex-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 32px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.air-latex-tab:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.air-latex-tab.is-active {
+  color: var(--text-normal);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--latex-accent);
+}
+
+.air-latex-sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+/* --- File Tree & Inline Inputs --- */
+.air-latex-file-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  margin-bottom: 6px;
+}
+
+.air-latex-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.air-latex-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.air-latex-icon-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.air-latex-icon-btn.is-active {
+  background: var(--latex-accent-soft);
+  color: var(--latex-accent);
+}
+
+.air-latex-icon-btn.is-confirm:hover {
+  color: var(--latex-accent);
+}
+
+.air-latex-inline-input-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  background: var(--background-primary);
+  border: 1px solid var(--latex-accent);
+}
+
+.air-latex-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-family: var(--font-monospace);
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-normal);
+  outline: none;
+}
+
+.air-latex-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+
+.air-latex-file-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.air-latex-file-row.is-active {
+  background: var(--latex-accent-soft);
+  color: var(--text-normal);
+  font-weight: 500;
+}
+
+.air-latex-file-row.is-dir {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.air-latex-file-row.is-renaming {
+  background: var(--background-primary);
+  box-shadow: inset 0 0 0 1px var(--latex-accent);
+  cursor: default;
+}
+
+.air-latex-file-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.air-latex-lock-chip {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-warning) 18%, transparent);
+  color: var(--text-warning);
+  white-space: nowrap;
+}
+
+.air-latex-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.air-latex-file-row:hover .air-latex-row-actions,
+.air-latex-file-row:focus-within .air-latex-row-actions {
+  opacity: 1;
+}
+
+.air-latex-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.air-latex-row-action svg {
+  width: 13px;
+  height: 13px;
+}
+
+.air-latex-row-action:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.air-latex-row-action.is-danger:hover {
+  color: var(--text-error);
+}
+
+/* --- Outline Tab --- */
+.air-latex-outline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.air-latex-outline-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.air-latex-outline-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.air-latex-outline-line {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-family: var(--font-monospace);
+  flex-shrink: 0;
+}
+
+/* --- Project-wide Search Tab --- */
+.air-latex-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  transition: border-color 120ms ease;
+}
+
+.air-latex-search-bar:focus-within {
+  border-color: var(--latex-accent);
+}
+
+.air-latex-search-icon {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.air-latex-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 12px;
+  color: var(--text-normal);
+  padding: 0;
+}
+
+.air-latex-search-clear.is-hidden {
+  display: none;
+}
+
+.air-latex-search-summary {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 4px 6px;
+}
+
+.air-latex-search-row {
+  padding: 6px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  margin-bottom: 4px;
+  cursor: pointer;
+  background: var(--background-primary);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.air-latex-search-row:hover {
+  border-color: var(--background-modifier-border);
+  background: var(--background-modifier-hover);
+}
+
+.air-latex-search-loc {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  margin-bottom: 2px;
+}
+
+.air-latex-search-file {
+  color: var(--text-normal);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.air-latex-search-line {
+  color: var(--latex-accent);
+  flex-shrink: 0;
+}
+
+.air-latex-search-snippet {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.air-latex-search-mark {
+  background: color-mix(in srgb, var(--latex-accent) 24%, transparent);
+  color: var(--text-normal);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+/* --- History Tab --- */
+.air-latex-snapshot-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.air-latex-snapshot-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font-size: 12px;
+}
+
+.air-latex-history-card {
+  padding: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  margin-bottom: 6px;
+  background: var(--background-primary);
+  font-size: 12px;
+}
+
+.air-latex-history-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+
+.air-latex-hash {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--latex-accent);
+}
+
+.air-latex-history-author {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.air-latex-history-msg {
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.air-latex-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+/* --- Editor & Preview Panes --- */
+.air-latex-editor-pane {
+  display: flex;
+  flex-direction: column;
+  flex: var(--air-editor-flex, 0.52) 1 0;
+  min-width: 240px;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background-primary);
+}
+
+.air-latex-preview-pane {
+  display: flex;
+  flex-direction: column;
+  flex: var(--air-preview-flex, 0.48) 1 0;
+  min-width: 240px;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background-primary);
+}
+
+.air-latex-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  flex-shrink: 0;
+}
+
+.air-latex-editor-path {
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.air-latex-dirty-dot {
+  color: var(--text-warning);
+}
+
+.air-latex-header-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.air-latex-mini-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.air-latex-mini-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.air-latex-mini-btn.is-active {
+  border-color: var(--latex-accent);
+  color: var(--latex-accent);
+  background: var(--latex-accent-soft);
+}
+
+/* --- Quick-Insert Bar --- */
+.air-latex-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.air-latex-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 26px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+.air-latex-quick-btn:hover {
+  border-color: var(--latex-accent);
+  color: var(--latex-accent);
+  background: var(--latex-accent-soft);
+}
+
+.air-latex-quick-btn.is-bold {
+  font-weight: 700;
+}
+
+.air-latex-quick-btn.is-italic {
+  font-style: italic;
+  font-family: Georgia, serif;
+}
+
+.air-latex-quick-btn.is-mono {
+  font-family: var(--font-monospace);
+}
+
+/* --- Lock Banner --- */
+.air-latex-lock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: var(--font-ui-smaller);
+  background: color-mix(in srgb, var(--text-warning) 14%, transparent);
+  color: var(--text-warning);
+  border-bottom: 1px solid color-mix(in srgb, var(--text-warning) 28%, transparent);
+  flex-shrink: 0;
+}
+
+.air-latex-lock-banner.is-hidden,
+.air-latex-log-panel.is-hidden {
+  display: none;
+}
+
+/* --- CodeMirror Editor & LaTeX Syntax Highlighting --- */
+.air-latex-editor-host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.air-latex-editor-host .cm-editor {
+  height: 100%;
+  font-family: var(--font-monospace);
+  font-size: 13px;
+  line-height: 1.55;
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+.air-latex-editor-host .cm-scroller {
+  overflow: auto;
+}
+
+.air-latex-editor-host .cm-gutters {
+  background: var(--background-secondary);
+  border-right: 1px solid var(--background-modifier-border);
+  color: var(--text-faint);
+}
+
+.air-latex-editor-host .cm-activeLineGutter {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.air-latex-editor-host .cm-activeLine {
+  background: rgba(128, 128, 128, 0.06);
+}
+
+/* Light theme LaTeX syntax palette */
+.theme-light .air-latex-editor-host .cm-tex-comment,
+.air-latex-editor-host .cm-tex-comment {
+  color: #6b7280;
+  font-style: italic;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-command,
+.air-latex-editor-host .cm-tex-command {
+  color: #2563eb;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-env-cmd,
+.air-latex-editor-host .cm-tex-env-cmd {
+  color: #7c3aed;
+  font-weight: 600;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-env-name,
+.air-latex-editor-host .cm-tex-env-name {
+  color: #0d9488;
+  font-weight: 600;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-section-cmd,
+.air-latex-editor-host .cm-tex-section-cmd {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-section-title,
+.air-latex-editor-host .cm-tex-section-title {
+  color: #9a3412;
+  font-weight: 700;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-math,
+.air-latex-editor-host .cm-tex-math {
+  color: #047857;
+  background: color-mix(in srgb, var(--latex-accent) 9%, transparent);
+  border-radius: 3px;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-math-display,
+.air-latex-editor-host .cm-tex-math-display {
+  color: #065f46;
+  background: var(--latex-accent-soft);
+  border-radius: 3px;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-brace,
+.air-latex-editor-host .cm-tex-brace {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.theme-light .air-latex-editor-host .cm-tex-option,
+.air-latex-editor-host .cm-tex-option {
+  color: #6d28d9;
+}
+
+/* Dark theme LaTeX syntax palette */
+.theme-dark .air-latex-editor-host .cm-tex-comment {
+  color: #7f8ca0;
+  font-style: italic;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-command {
+  color: #60a5fa;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-env-cmd {
+  color: #c084fc;
+  font-weight: 600;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-env-name {
+  color: #2dd4bf;
+  font-weight: 600;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-section-cmd {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-section-title {
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-math {
+  color: #34d399;
+  background: color-mix(in srgb, var(--latex-accent) 12%, transparent);
+  border-radius: 3px;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-math-display {
+  color: #6ee7b7;
+  background: var(--latex-accent-soft);
+  border-radius: 3px;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-brace {
+  color: var(--text-warning);
+  font-weight: 600;
+}
+
+.theme-dark .air-latex-editor-host .cm-tex-option {
+  color: #a78bfa;
+}
+
+/* Diagnostic / Search line flash */
+@keyframes air-latex-flash-err {
+  0% { background-color: color-mix(in srgb, var(--text-error) 34%, transparent); }
+  70% { background-color: color-mix(in srgb, var(--text-error) 16%, transparent); }
+  100% { background-color: transparent; }
+}
+
+@keyframes air-latex-flash-warn {
+  0% { background-color: color-mix(in srgb, var(--text-warning) 34%, transparent); }
+  70% { background-color: color-mix(in srgb, var(--text-warning) 16%, transparent); }
+  100% { background-color: transparent; }
+}
+
+@keyframes air-latex-flash-search {
+  0% { background-color: color-mix(in srgb, var(--latex-accent) 32%, transparent); }
+  70% { background-color: var(--latex-accent-soft); }
+  100% { background-color: transparent; }
+}
+
+.air-latex-editor-host .cm-tex-diag-flash.is-error {
+  animation: air-latex-flash-err 1.8s ease-out forwards;
+  box-shadow: inset 3px 0 0 var(--text-error);
+}
+
+.air-latex-editor-host .cm-tex-diag-flash.is-warning,
+.air-latex-editor-host .cm-tex-diag-flash.is-overfull {
+  animation: air-latex-flash-warn 1.8s ease-out forwards;
+  box-shadow: inset 3px 0 0 var(--text-warning);
+}
+
+.air-latex-editor-host .cm-tex-diag-flash.is-search {
+  animation: air-latex-flash-search 1.8s ease-out forwards;
+  box-shadow: inset 3px 0 0 var(--latex-accent);
+}
+
+/* --- Editor Status Bar --- */
+.air-latex-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-family: var(--font-monospace);
+  color: var(--text-muted);
+  background: var(--background-secondary);
+  border-top: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.air-latex-status-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.air-latex-status-sep {
+  color: var(--text-faint);
+}
+
+.air-latex-status-item.is-muted {
+  color: var(--text-faint);
+}
+
+.air-latex-status-item.is-engine {
+  color: var(--latex-accent);
+  font-weight: 600;
+}
+
+/* --- PDF Preview & Logs --- */
+.air-latex-pdf-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--background-secondary-alt);
+}
+
+.air-latex-pdf-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+.air-latex-img-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  height: 100%;
+}
+
+.air-latex-img-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.air-latex-log-panel {
+  height: 220px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  flex-shrink: 0;
+}
+
+.air-latex-log-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.air-latex-log-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.air-latex-diag-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.air-latex-diag-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.air-latex-diag-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.air-latex-diag-row.is-error .air-latex-diag-badge {
+  background: color-mix(in srgb, var(--text-error) 16%, transparent);
+  color: var(--text-error);
+}
+
+.air-latex-diag-row.is-warning .air-latex-diag-badge,
+.air-latex-diag-row.is-overfull .air-latex-diag-badge {
+  background: color-mix(in srgb, var(--text-warning) 16%, transparent);
+  color: var(--text-warning);
+}
+
+.air-latex-diag-loc {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.air-latex-raw-log {
+  margin: 0;
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.air-latex-empty,
+.air-latex-muted {
+  padding: 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* Subtle custom scrollbars inside Studio */
+.air-latex-sidebar-body::-webkit-scrollbar,
+.air-latex-log-body::-webkit-scrollbar,
+.air-latex-quick-bar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.air-latex-sidebar-body::-webkit-scrollbar-thumb,
+.air-latex-log-body::-webkit-scrollbar-thumb,
+.air-latex-quick-bar::-webkit-scrollbar-thumb {
+  background: var(--background-modifier-border);
+  border-radius: 999px;
+}
+
+/* --- Modals --- */
+.air-latex-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.air-latex-template-card {
+  padding: 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  cursor: pointer;
+  background: var(--background-secondary);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.air-latex-template-card:hover {
+  border-color: var(--text-faint);
+}
+
+.air-latex-template-card.is-selected {
+  border-color: var(--latex-accent);
+  background: var(--latex-accent-soft);
+}
+
+.air-latex-template-title {
+  font-weight: 600;
+  font-size: var(--font-ui-small);
+  margin-bottom: 4px;
+}
+
+.air-latex-template-desc {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.air-latex-template-meta {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--latex-accent);
+}
+
+.air-latex-input-full {
+  width: 100%;
+}
+
+.air-latex-diff-modal {
+  width: 780px;
+  max-width: 92vw;
+}
+
+.air-latex-diff-view {
+  max-height: 460px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.air-diff-line.is-add {
+  background: color-mix(in srgb, var(--text-success) 14%, transparent);
+  color: var(--text-success);
+}
+
+.air-diff-line.is-del {
+  background: color-mix(in srgb, var(--text-error) 14%, transparent);
+  color: var(--text-error);
+}
+
+.air-diff-line.is-hunk {
+  color: var(--latex-accent);
+  font-weight: 600;
+}
+
+.air-latex-mcp-code {
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: 11.5px;
+  overflow-x: auto;
+  user-select: text;
+}
+
+.air-latex-mcp-banner {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-warning) 14%, transparent);
+  color: var(--text-warning);
+  font-size: var(--font-ui-smaller);
+  margin-bottom: 12px;
+}
+
+.air-latex-mcp-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.air-latex-mcp-scope-meta {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.air-latex-toolchain-status {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  margin-bottom: 12px;
+}
+
+.air-latex-toolchain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.air-latex-toolchain-head .air-latex-toolchain-title {
+  margin-bottom: 0;
+}
+
+.air-latex-toolchain-title {
+  font-weight: 600;
+  font-size: var(--font-ui-small);
+  margin-bottom: 8px;
+}
+
+.air-latex-toolchain-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.air-latex-bin-badge {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.air-latex-bin-badge.is-ok {
+  background: color-mix(in srgb, var(--text-success) 15%, transparent);
+  color: var(--text-success);
+}
+
+.air-latex-bin-badge.is-warn {
+  background: color-mix(in srgb, var(--text-warning) 16%, transparent);
+  color: var(--text-warning);
+}
+
+.air-latex-bin-badge.is-err {
+  background: color-mix(in srgb, var(--text-error) 16%, transparent);
+  color: var(--text-error);
+}
+
+.air-latex-bin-badge.is-missing {
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+
+.air-latex-toolchain-hint {
+  margin-top: 8px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+/* History filter & upgraded MCP / Diff modal styles */
+.air-latex-history-filter {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.air-latex-diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.air-latex-diff-file-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-normal);
+}
+
+.air-latex-diff-add {
+  color: var(--text-success);
+}
+
+.air-latex-diff-del {
+  color: var(--text-error);
+}
+
+.air-latex-mcp-section {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.air-latex-mcp-section h4 {
+  margin: 0 0 8px;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+
+.air-latex-mcp-locks,
+.air-latex-mcp-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.air-latex-lock-row,
+.air-latex-mcp-call-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.air-latex-lock-info {
+  font-size: var(--font-ui-smaller);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.air-latex-lock-unlock {
+  font-size: 11px;
+  padding: 2px 8px;
+  flex-shrink: 0;
+}
+
+/* --- Native PDF.js Viewer (moved from pdf-viewer.ts) --- */
+.air-latex-pdf-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background-secondary-alt, var(--background-secondary));
+}
+
+.air-latex-pdf-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.air-latex-pdf-ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.air-latex-pdf-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 24px;
+  padding: 0 6px;
+  font-family: var(--font-interface);
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.air-latex-pdf-ctrl-btn:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.air-latex-pdf-ctrl-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.air-latex-pdf-ctrl-btn.is-active {
+  border-color: color-mix(in srgb, var(--latex-accent) 30%, transparent);
+  color: var(--latex-accent);
+  background: var(--latex-accent-soft);
+}
+
+.air-latex-pdf-indicator {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 44px;
+  text-align: center;
+  user-select: none;
+}
+
+.air-latex-pdf-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}
+
+.air-latex-pdf-viewport.is-iframe-mode {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.air-latex-pdf-page-wrap {
+  position: relative;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  border-radius: 2px;
+  line-height: 0;
+  flex-shrink: 0;
+  transition: box-shadow 0.2s ease;
+}
+
+.air-latex-pdf-page-wrap canvas {
+  display: block;
+  cursor: default;
+}
+
+.air-latex-pdf-page-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-family: var(--font-monospace);
+  background: rgba(15, 23, 42, 0.62);
+  color: #f8fafc;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.air-latex-pdf-page-wrap:hover .air-latex-pdf-page-badge {
+  opacity: 1;
+}
+
+.air-latex-pdf-page-wrap.is-sync-highlight {
+  animation: air-latex-sync-pulse 1.4s ease-out;
+}
+
+@keyframes air-latex-sync-pulse {
+  0% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--latex-accent) 90%, transparent),
+      0 0 20px color-mix(in srgb, var(--latex-accent) 45%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--latex-accent) 55%, transparent),
+      0 0 12px color-mix(in srgb, var(--latex-accent) 25%, transparent);
+  }
+  100% {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  }
+}
+
+.air-latex-pdf-sync-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--latex-accent);
+  color: var(--latex-on-accent);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--latex-accent) 35%, transparent);
+}
+
+.air-latex-pdf-empty {
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}

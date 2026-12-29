@@ -161,6 +161,12 @@ import "./ai-reader/home-library.css";
 import { openHomepage, registerHomepage } from "./ai-reader/homepage";
 import type { AIReaderSettings } from "./types";
 import "./ai-reader/styles.css";
+import "./ai-reader/latex/studio.css";
+import { LatexLockManager } from "./ai-reader/latex/locks";
+import { LatexProjectManager } from "./ai-reader/latex/projects";
+import { LATEX_STUDIO_VIEW_TYPE, LatexStudioView } from "./ai-reader/latex/studio-view";
+import { NewLatexProjectModal } from "./ai-reader/latex/modals";
+import { DEFAULT_LATEX_SETTINGS, type LatexSettings } from "./ai-reader/latex/types";
 
 const makeMDVersion = 0.999;
 
@@ -177,7 +183,26 @@ export default class MakeMDPlugin extends Plugin implements IMakeMDPlugin {
   ui: ObsidianUI;
   aiReader?: AIReaderPlugin;
   vaultMcp: VaultMcp;
+  latexManager?: LatexProjectManager;
+  private latexSettings: LatexSettings = { ...DEFAULT_LATEX_SETTINGS };
+  getLatexSettings(): LatexSettings { return { ...this.latexSettings }; }
+  async saveLatexSettings(next: LatexSettings) {
+    this.latexSettings = { ...DEFAULT_LATEX_SETTINGS, ...next };
+    await this.writeSettings({ latexSettings: this.latexSettings });
+  }
   openMcpSettings() { new McpSettings(this.app, this.vaultMcp).open(); }
+  openLatexSettings() { this.workbenchSettings.openPage("leafrs"); }
+  async openLatexStudio(projectId?: string, filePath?: string) {
+    if (!this.latexManager) { new Notice("LeafRS 仅支持桌面本地 Vault。"); return; }
+    const existing = this.app.workspace.getLeavesOfType(LATEX_STUDIO_VIEW_TYPE)[0];
+    const leaf = existing ?? this.app.workspace.getLeaf("tab");
+    if (!existing) await leaf.setViewState({ type: LATEX_STUDIO_VIEW_TYPE, active: true });
+    await this.app.workspace.revealLeaf(leaf);
+    const view = leaf.view;
+    if (projectId && view instanceof LatexStudioView) {
+      await view.selectProject(projectId, filePath);
+    }
+  }
   private workbenchSettings: WorkbenchSettings;
   openReaderSettings() { this.workbenchSettings.openPage("reader"); }
 
@@ -274,6 +299,23 @@ loadViews () {
   this.registerView(EMBED_SPACE_VIEW_TYPE, (leaf) => {
     return new EmbedSpaceView(leaf, this);
   });
+  if (this.latexManager) {
+    const manager = this.latexManager;
+    this.registerView(LATEX_STUDIO_VIEW_TYPE, (leaf) => {
+      return new LatexStudioView(leaf, {
+        latexManager: manager,
+        vaultMcp: this.vaultMcp,
+        getLatexSettings: () => this.getLatexSettings(),
+        saveLatexSettings: next => this.saveLatexSettings(next),
+        openMcpSettings: () => this.openMcpSettings(),
+        openLatexSettings: () => this.openLatexSettings(),
+        askAi: async (file, prompt) => {
+          const view = await this.aiReader?.activateView(file);
+          if (prompt && view) void view.send(prompt);
+        },
+      });
+    });
+  }
   if (this.superstate.settings.contextEnabled) {
 
     this.registerView(LINK_VIEW_TYPE, (leaf) => {
@@ -626,6 +668,45 @@ public basics: MakeBasicsPlugin;
     i18nLoader.setSettingsLanguage(chineseUI() ? workspaceSettingsZh : {});
     const start = Date.now();
     this.vaultMcp = new VaultMcp(this.app);
+    const savedData = (await this.loadData()) ?? {};
+    if (savedData.latexSettings && typeof savedData.latexSettings === "object") {
+      this.latexSettings = { ...DEFAULT_LATEX_SETTINGS, ...savedData.latexSettings };
+    }
+    if (this.app.vault.adapter instanceof FileSystemAdapter) {
+      this.latexManager = new LatexProjectManager(
+        this.app.vault.adapter.getBasePath(),
+        new LatexLockManager(),
+        () => this.latexSettings.texBinPath,
+        this.app.vault.configDir
+      );
+      this.vaultMcp.attachLatexManager(this.latexManager);
+      try {
+        this.registerExtensions(["tex", "bib", "sty", "cls"], LATEX_STUDIO_VIEW_TYPE);
+      } catch { /* another plugin may own these extensions */ }
+      this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+        if (file instanceof TFile && ["tex", "bib", "sty", "cls"].includes(file.extension.toLowerCase())) {
+          menu.addItem(i => i.setTitle("在 LeafRS 中打开").setIcon("file-code-2").onClick(async () => {
+            const match = await this.latexManager?.findProjectForFile(file.path);
+            await this.openLatexStudio(match?.projectId, match?.relPath);
+          }));
+        } else if (file instanceof TFolder) {
+          menu.addItem(i => i.setTitle("在此文件夹新建 LeafRS 项目").setIcon("file-code-2").onClick(() => {
+            if (!this.latexManager) return;
+            new NewLatexProjectModal(this.app, this.latexManager, proj => {
+              void this.openLatexStudio(proj.id, proj.main_file);
+            }).open();
+          }));
+        }
+      }));
+    }
+    this.addRibbonIcon("file-code-2", "LeafRS", () => void this.openLatexStudio());
+    this.addCommand({id:"open-latex-studio", name:"打开 LeafRS", callback:() => void this.openLatexStudio()});
+    this.addCommand({id:"new-latex-project", name:"新建 / 导入 LeafRS 项目", callback:() => {
+      if (!this.latexManager) { new Notice("LeafRS 仅支持桌面本地 Vault。"); return; }
+      new NewLatexProjectModal(this.app, this.latexManager, proj => {
+        void this.openLatexStudio(proj.id, proj.main_file);
+      }).open();
+    }});
     this.addCommand({id:"manage-mcp", name:"配置 MCP Server", callback:() => this.openMcpSettings()});
     const settings = await this.readWorkspaceSettings(true);
     if (this.disposed) return;

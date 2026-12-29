@@ -1,6 +1,6 @@
 import type { TFile, Vault } from "obsidian";
 import type { Persist } from "../persist";
-import { parseMarkdownBlocks } from "../source";
+import { parseLatexBlocks, parseMarkdownBlocks } from "../source";
 import type { Block } from "../types";
 
 type Entry = {path: string; mtime: number; size: number; result: Promise<Block[]>};
@@ -35,7 +35,8 @@ export class MarkdownBlocks {
     this.recent.delete(file);
     const load = async () => {
       const persisted = this.dirty.has(file) ? null : await this.persist.loadBlocks(path, mtime, size);
-      const blocks = persisted ?? parseMarkdownBlocks(await this.vault.cachedRead(file));
+      const parse = file.extension.toLowerCase() === "tex" ? parseLatexBlocks : parseMarkdownBlocks;
+      const blocks = persisted ?? parse(await this.vault.cachedRead(file));
       if (this.disposed) throw new Error("阅读器已关闭");
       if (this.pending.get(file) !== entry || file.path !== path || file.stat.mtime !== mtime || file.stat.size !== size) {
         return this.get(file);

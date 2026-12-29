@@ -2,8 +2,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { SharedNotes } from './notes';
+import type { LatexProjectManager, ProjectScope } from '../latex/projects';
+import { buildLatexInstructions, registerLatexMcpTools } from '../latex/mcp-tools';
 
-export interface Envelope {token:string; body:string; accept:string; version?:string}
+export interface Envelope {token:string; body:string; accept:string; version?:string; project?:string; author?:string}
+export interface LatexMcpContext {manager: LatexProjectManager; scope: ProjectScope}
 const {version} = require('../../../manifest.json') as {version:string};
 const offset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).describe('Character offset to resume from (use nextOffset from the previous response)');
 const cursor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).describe('Pagination cursor (use nextCursor from the previous response)');
@@ -12,7 +15,13 @@ const annotations = {readOnlyHint:true, destructiveHint:false, openWorldHint:fal
 
 export interface ToolEvent {tool:string; ms:number; outcome:'ok' | 'error'; reason?:string; count?:number; nextCursor?:number | null}
 
-export async function serveRequest(request: Envelope, notes: SharedNotes, onRead:() => void, record:(event:ToolEvent) => void) {
+export async function serveRequest(
+  request: Envelope,
+  notes: SharedNotes,
+  onRead:() => void,
+  record:(event:ToolEvent) => void,
+  latex?: LatexMcpContext
+) {
   async function result(tool:string, work: Promise<object>, onRead?:() => void) {
     const start = performance.now();
     try {
@@ -26,7 +35,7 @@ export async function serveRequest(request: Envelope, notes: SharedNotes, onRead
     }
     catch (e) {
       const unavailable = !!e.code || e.message === 'Note unavailable in this share';
-      const reason = unavailable ? 'UNAVAILABLE' : /^(bad_path|outside_share|not_found|REVISION_CONFLICT|TEXT_NOT_FOUND|AMBIGUOUS_TEXT|NOTE_BUSY|NOTE_EXISTS):/.exec(e.message)?.[1] ?? 'TOOL_ERROR';
+      const reason = unavailable ? 'UNAVAILABLE' : /^(bad_path|outside_share|not_found|REVISION_CONFLICT|TEXT_NOT_FOUND|AMBIGUOUS_TEXT|NOTE_BUSY|NOTE_EXISTS|FILE_LOCKED|LOCK_REQUIRED|LOCK_OWNED_BY_OTHER|STALE_VERSION|PROJECT_REQUIRED|PROJECT_NOT_FOUND|FILE_NOT_FOUND|OUTSIDE_SCOPE|WRITE_DISABLED|TEX_NOT_FOUND|PDF_NOT_FOUND|GIT_ERROR):/.exec(e.message)?.[1] ?? 'TOOL_ERROR';
       record({tool, ms:Math.round(performance.now()-start), outcome:'error', reason});
       let message = unavailable ? 'Note unavailable in this share' : e.message;
       if (unavailable && (tool === 'read_note' || tool === 'read_section')) {
@@ -36,14 +45,18 @@ export async function serveRequest(request: Envelope, notes: SharedNotes, onRead
     }
   }
 
-  const instructions = [
-    'Scoped Obsidian vault MCP server for Markdown notes' + (notes.pdfEnabled ? ' and PDFs' : '') + '.',
+  const instructionsParts = [
+    'Scoped Obsidian vault MCP server for Markdown notes' + (notes.pdfEnabled ? ' and PDFs' : '') + (latex ? ' and LaTeX Studio projects' : '') + '.',
     'For known titles or filenames, call search_notes with mode="path". For content search, follow nextCursor until complete=true (total is null while incomplete).',
     'Use get_document_context to inspect a note outline/links or PDF backlinks, then read_section with a heading or 1-based line number.',
     notes.writeFolder
       ? 'Edits apply only inside ' + notes.writeFolder + ', require the latest whole-note etag from a read/edit, and support dry_run=true. Missing and out-of-scope paths both return "Note unavailable in this share".'
       : 'Read-only access. Missing and out-of-scope paths both return "Note unavailable in this share".',
-  ].join(' ');
+  ];
+  if (latex) {
+    instructionsParts.push(buildLatexInstructions({ project: request.project, author: request.author }, Boolean(latex.scope.writeFolder)));
+  }
+  const instructions = instructionsParts.join(' ');
   const mcp = new McpServer({name:'ai-reader', version}, {instructions});
   mcp.registerTool('list_notes', {description:'List accessible Markdown paths under a vault-relative folder prefix, recursively. Follow nextCursor until complete.',
     annotations, inputSchema:{prefix:z.string().trim().min(1).max(1024).optional().describe('Vault-relative folder prefix (omit to list from share root)'), cursor}},
@@ -100,6 +113,9 @@ export async function serveRequest(request: Envelope, notes: SharedNotes, onRead
       a => result('delete_range',notes.deleteRange(a.path,a.etag,a.from_anchor,a.to_anchor,a.dry_run)));
     mcp.registerTool('trash_note', {description:'Move one Markdown note to the vault .trash folder for recovery.' + scope,
       annotations:remove, inputSchema:edit}, a => result('trash_note', notes.trash(a.path, a.etag,a.dry_run)));
+  }
+  if (latex) {
+    registerLatexMcpTools(mcp, latex.manager, latex.scope, { project: request.project, author: request.author }, result, onRead);
   }
   const transport = new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined, enableJsonResponse:true});
   try {

@@ -11,10 +11,11 @@ import { writeAtomicJson } from '../local-reader-settings';
 import type { Envelope, ToolEvent } from './protocol';
 import { inside, safePath, validWriteFolder, vaultRootScope } from './scope';
 import { mcpHttp, fail } from '../../../relay/http.cjs';
+import type { LatexProjectManager } from '../latex/projects';
 
 type Grant = {name:string; folder:string; hash:string};
 export type Options = {local:boolean; port:number; remote:boolean; url:string; deviceKey:string; caPem?:string};
-type Share = {folder: string; writeFolder?: string; pdf?: boolean; token: string};
+type Share = {folder: string; writeFolder?: string; pdf?: boolean; latex?: boolean; token: string};
 type Config = Options & {grants: Grant[]; share?: Share};
 export type Connection = 'local' | 'remote';
 export type ClientFormat = 'json' | 'toml';
@@ -55,9 +56,11 @@ export class VaultMcp {
   private retry?: ReturnType<typeof setTimeout>;
   private active = 0;
   private editing = new Set<string>();
+  private latexManager?: LatexProjectManager;
   constructor(private app: App, private configDir = join(homedir(), '.ai-reader', 'mcp')) {
     this.chain = this.load().catch(() => { this.localState = '无法载入本机授权配置'; this.notify(); });
   }
+  attachLatexManager(manager: LatexProjectManager) { this.latexManager = manager; }
   ready() { return this.chain; }
   watch(fn: () => void) { this.listeners.add(fn); fn(); return () => { this.listeners.delete(fn); }; }
   private notify() { for (const fn of this.listeners) fn(); }
@@ -100,7 +103,7 @@ export class VaultMcp {
     return action;
   }
 
-  configure(options: Options, folder: string, writeFolder = '', pdf = false) {
+  configure(options: Options, folder: string, writeFolder = '', pdf = false, latex = true) {
     if (!Number.isInteger(options.port) || options.port < 1024 || options.port > 65535) throw Error(ui("端口范围为 1024–65535", "Choose a port from 1024 to 65535."));
     if (options.remote || options.url) deviceAddress(options.url);
     if (options.caPem) {
@@ -119,9 +122,10 @@ export class VaultMcp {
     const normalizedOptions = {...options, caPem: options.caPem || undefined};
     return this.update(current => {
       let share = current.share;
-      if (folder && (folder !== share?.folder || writeFolder !== (share?.writeFolder ?? '') || pdf !== !!share?.pdf)) {
+      const prevLatex = share?.latex !== false;
+      if (folder && (folder !== share?.folder || writeFolder !== (share?.writeFolder ?? '') || pdf !== !!share?.pdf || latex !== prevLatex)) {
         if (current.grants.length >= 256) throw Error(ui("旧授权已满，请先撤销一项", "Revoke an old grant before adding another."));
-        share = {folder, writeFolder: writeFolder || undefined, pdf, token: share?.token ?? newToken()};
+        share = {folder, writeFolder: writeFolder || undefined, pdf, latex, token: share?.token ?? newToken()};
       }
       const next = {...current, ...normalizedOptions, share};
       if (relayHashes(next).length > 256) throw Error(ui("旧授权已满，请先撤销一项", "Revoke an old grant before adding another."));
@@ -149,8 +153,10 @@ export class VaultMcp {
       ca: connection === 'remote' ? this.config.caPem : undefined});
   }
 
-  clientConfig(connection: Connection, format: ClientFormat) {
+  clientConfig(connection: Connection, format: ClientFormat, latexQuery?: {project?: string; author?: string}) {
     const {address, headers} = this.clientEndpoint(connection);
+    if (latexQuery?.project) address.searchParams.set('project', latexQuery.project);
+    if (latexQuery?.author) address.searchParams.set('author', latexQuery.author);
     if (format === 'toml') return [
       '[mcp_servers.ai-reader]',
       'url = ' + JSON.stringify(address.href),
@@ -178,7 +184,7 @@ export class VaultMcp {
     if (!request || typeof request.token !== 'string' || !tokenPattern.test(request.token)) return fail(401,'Invalid agent credential');
     const grant = this.authorizeToken(request.token);
     if (!grant) return fail(401,'Invalid agent credential');
-    if (typeof request.body !== 'string' || Buffer.byteLength(request.body) > 32768 ||
+    if (typeof request.body !== 'string' || Buffer.byteLength(request.body) > 8 * 1024 * 1024 ||
         typeof request.accept !== 'string' || request.accept.length > 256 ||
         (request.version !== undefined && (typeof request.version !== 'string' || request.version.length > 64))) return fail(400,'Invalid request');
     if (this.active >= 8) return fail(429,'Vault busy');
@@ -190,12 +196,24 @@ export class VaultMcp {
       const writeFolder = 'token' in grant && validWriteFolder(grant.writeFolder, grant.folder, this.app.vault.configDir)
         ? grant.writeFolder : undefined;
       const notes = new SharedNotes(this.app, this.base, grant.folder, allowed, writeFolder, this.editing, 'token' in grant && grant.pdf === true);
+      let latexCtx;
+      if ('token' in grant && grant.latex !== false) {
+        if (!this.latexManager) {
+          const {LatexLockManager}: typeof import('../latex/locks') = require('../latex/locks');
+          const {LatexProjectManager}: typeof import('../latex/projects') = require('../latex/projects');
+          this.latexManager = new LatexProjectManager(this.base, new LatexLockManager(), () => '', this.app.vault.configDir);
+        }
+        latexCtx = {
+          manager: this.latexManager,
+          scope: { readFolder: grant.folder, writeFolder, configDir: this.app.vault.configDir },
+        };
+      }
       const result = await serveRequest(request, notes, () => {
         if (allowed()) { this.lastRead = {agent:'name' in grant ? grant.name : '共享连接', at:new Date()}; this.notify(); }
       }, event => {
         this.recentCalls.push({...event, at:new Date().toISOString(), connection});
         if (this.recentCalls.length > 100) this.recentCalls.shift();
-      });
+      }, latexCtx);
       return allowed() ? result : fail(401,'Access revoked');
     } catch { return fail(500,'MCP request failed'); }
     finally { this.active--; }
@@ -219,7 +237,7 @@ export class VaultMcp {
     try {
       const url = deviceAddress(this.config.url);
       const Socket = require('ws');
-      ws = new Socket(url, {maxPayload: 262144, perMessageDeflate: false, ...(this.config.caPem ? {ca: this.config.caPem} : {})});
+      ws = new Socket(url, {maxPayload: 10 * 1024 * 1024, perMessageDeflate: false, ...(this.config.caPem ? {ca: this.config.caPem} : {})});
       ws.onerror = () => {}; // The close event drives reconnection.
       this.socket = ws;
     }
@@ -234,7 +252,7 @@ export class VaultMcp {
     ws.onmessage = async e => {
       if (this.socket !== ws) return;
       try {
-        if (typeof e.data !== 'string' || e.data.length > 220000) return ws.close();
+        if (typeof e.data !== 'string' || e.data.length > 10 * 1024 * 1024) return ws.close();
         const msg = JSON.parse(e.data);
         if (msg.ready === true) {
           clearTimeout(timeout); ready = true; this.remoteState = '已连接'; this.notify(); return;

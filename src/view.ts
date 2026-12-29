@@ -7,7 +7,7 @@ import { captureEvidence, historyForModel, resolveEvidence, verifyMarkdownBatch 
 import { StreamPreview } from "./ai-reader/stream-preview";
 import { watchComposerLayout } from "./ai-reader/composer-layout";
 import { AnnotationRun, AppliedAnnotation, Block, ChatMessage, CitationEvidence } from "./types";
-import { buildSections, figKind, locLabel, hasLoc, indexBlocks, parseMarkdownBlocks } from "./source";
+import { buildSections, figKind, locLabel, hasLoc, indexBlocks, parseLatexBlocks, parseMarkdownBlocks } from "./source";
 import { buildContextBounded, buildRetrievedContext } from "./retrieval";
 import { AnnotationSuggestion, renderAssistant } from "./render";
 import { toolSchemas, execTool, ToolCtx, ToolBlockSpec } from "./agent";
@@ -21,7 +21,14 @@ import { assertSafePublicUrl } from "./net";
 export const VIEW_TYPE = "ai-reader-view";
 const HISTORY_PAGE_SIZE = 24;
 
-interface SourceDoc { kind: "md" | "pdf"; file: TFile; path: string; blocks: Block[] | null; pdfDigest?: string; pdfStamp?: string; pdfChanged?: number; }
+interface SourceDoc { kind: "md" | "pdf" | "tex"; file: TFile; path: string; blocks: Block[] | null; pdfDigest?: string; pdfStamp?: string; pdfChanged?: number; }
+
+const SUPPORTED_EXTS = ["md", "pdf", "tex"];
+const LATEX_STUDIO_VIEW_TYPE = "ai-reader-latex-studio";
+function sourceKind(file: TFile): "md" | "pdf" | "tex" {
+  const ext = file.extension.toLowerCase();
+  return ext === "pdf" ? "pdf" : ext === "tex" ? "tex" : "md";
+}
 
 const PRESETS = [
   { label: "总结全文", q: "请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分，结构化总结这篇文档。", broad: true },
@@ -344,7 +351,7 @@ export class AIReaderView extends ItemView {
     this.modelPillEl.setAttr("aria-label", "选择模型，当前为 " + name);
   }
   private updateSourceHeader(source: SourceDoc | null, state?: string) {
-    setIcon(this.sourceIcon, source?.kind === "pdf" ? "file-text" : "book-open");
+    setIcon(this.sourceIcon, source?.kind === "pdf" ? "file-text" : source?.kind === "tex" ? "file-code-2" : "book-open");
     this.sourceEl.disabled = !source;
     this.sourceEl.title = source ? "打开原文 · " + source.path : "";
     this.sourceEl.setAttr("aria-label", source ? "打开原文：" + source.path : "原文不可用");
@@ -354,7 +361,7 @@ export class AIReaderView extends ItemView {
       return;
     }
     this.sourceNameEl.setText(source.file.basename || source.file.name);
-    const kind = source.kind === "pdf" ? "PDF" : "Markdown";
+    const kind = source.kind === "pdf" ? "PDF" : source.kind === "tex" ? "LaTeX" : "Markdown";
     const count = source.blocks?.length ? " · " + source.blocks.length + " 个文本块" : "";
     this.sourceMetaEl.setText((state || kind) + count);
   }
@@ -365,8 +372,12 @@ export class AIReaderView extends ItemView {
     const workspace = this.app.workspace;
     const view = workspace.getMostRecentLeaf(this.leaf?.getContainer?.())?.view;
     if (view instanceof MarkdownView || isPdfView(view)) return (view as MarkdownView).file;
+    if (view?.getViewType?.() === LATEX_STUDIO_VIEW_TYPE) {
+      const f = (view as any).getActiveVaultFile?.() ?? (view as any).file;
+      if (f && typeof f.path === "string" && typeof f.extension === "string") return f as TFile;
+    }
     const file = workspace.getActiveFile();
-    return file && ["md", "pdf"].includes(file.extension.toLowerCase()) ? file : null;
+    return file && SUPPORTED_EXTS.includes(file.extension.toLowerCase()) ? file : null;
   }
 
   async refresh(preferredFile?: TFile) {
@@ -383,7 +394,7 @@ export class AIReaderView extends ItemView {
       await store.ready();
       if (epoch !== this.selection || this.closed) return;
       const item = store.items.get(store.lastId) ?? store.recent()[0];
-      const file = preferredFile && ["md","pdf"].includes(preferredFile.extension.toLowerCase()) ? preferredFile : this.readingFile();
+      const file = preferredFile && SUPPORTED_EXTS.includes(preferredFile.extension.toLowerCase()) ? preferredFile : this.readingFile();
       if (item) await this.showSession(item);
       else if (file) await this.askDocument(file);
       else { this.emptyChat(); this.updateSourceHeader(null); this.updateSendButton(); }
@@ -397,7 +408,7 @@ export class AIReaderView extends ItemView {
   }
 
   async askDocument(file: TFile, fresh = false) {
-    if (!["md", "pdf"].includes(file.extension.toLowerCase())) return;
+    if (!SUPPORTED_EXTS.includes(file.extension.toLowerCase())) return;
     const serial = ++this.selection;
     if (file.path === this.source?.path && !this.historyFailed && (!fresh ||
         (!this.streaming && !this.restoring && !this.inputEl.value && !this.quote && !this.plugin.chatStore.get(this.session!.id)?.length))) {
@@ -436,8 +447,8 @@ export class AIReaderView extends ItemView {
     this.plugin.conversations.select(item.id);
     this.titleText.setText(item.title);
     const file = this.app.vault.getFileByPath ? this.app.vault.getFileByPath(item.path) : this.app.vault.getAbstractFileByPath(item.path) as TFile;
-    this.source = file && ["md","pdf"].includes(file.extension.toLowerCase()) ? {file, path: file.path,
-      kind: file.extension.toLowerCase() === "pdf" ? "pdf" : "md", blocks: null} : null;
+    this.source = file && SUPPORTED_EXTS.includes(file.extension.toLowerCase()) ? {file, path: file.path,
+      kind: sourceKind(file), blocks: null} : null;
     const source = this.source;
     const draft = this.plugin.drafts.get(item.id);
     this.inputEl.value = draft?.text ?? "";
@@ -485,7 +496,7 @@ export class AIReaderView extends ItemView {
     const stamp = source.file.stat.mtime + ":" + source.file.stat.size;
     if (source.kind === "pdf" && source.pdfStamp === stamp && source.blocks?.length) return source.blocks;
     let blocks: Block[];
-    if (source.kind === "md") {
+    if (source.kind === "md" || source.kind === "tex") {
       blocks = await this.plugin.markdownBlocks.get(source.file);
     } else {
       if (this.source === source) this.setStatus("正在读取文档…", "busy");
@@ -513,12 +524,14 @@ export class AIReaderView extends ItemView {
 
   private applyAnnotations(source: SourceDoc, items: ApplyItem[]): Promise<AppliedAnnotation[]> {
     if (source.kind === "md") return this.plugin.annotator.applyMany(source.file, items);
-    return this.plugin.pdfAnnotator.apply(this.pdfSource(source), items);
+    if (source.kind === "pdf") return this.plugin.pdfAnnotator.apply(this.pdfSource(source), items);
+    return Promise.reject(new Error("LaTeX 源文件暂不支持写入高亮标注。"));
   }
 
   private removeAnnotations(source: SourceDoc, uids: string[]): Promise<number> {
     if (source.kind === "md") return this.plugin.annotator.removeByUids(source.file, uids);
-    return this.plugin.pdfAnnotator.remove(this.pdfSource(source), uids);
+    if (source.kind === "pdf") return this.plugin.pdfAnnotator.remove(this.pdfSource(source), uids);
+    return Promise.reject(new Error("LaTeX 源文件暂不支持移除高亮标注。"));
   }
 
   private lang() { return this.plugin.settings.language || "中文"; }
@@ -926,7 +939,7 @@ export class AIReaderView extends ItemView {
     return {
       sections: buildSections(blocks), byId, blocks,
       reads: 0,
-      highlight: allowWrite ? async (block, cat, reason) => {
+      highlight: allowWrite && source.kind !== "tex" ? async (block, cat, reason) => {
         const evidence = source.kind === "md" ? captureEvidence(`[B${block.id}]`, blocks) : undefined;
         const verifyBlock = evidence ? (snapshot: Block[]) => resolveEvidence(evidence, snapshot).get(block.id) : undefined;
         const [result] = await this.applyAnnotations(source, [{block, comment: reason, category: cat, verifyBlock}]);
@@ -989,6 +1002,7 @@ export class AIReaderView extends ItemView {
   async agentAnnotate() {
     const source = this.source, item = this.session;
     if (!source || !item) { new Notice("打开一篇笔记或 PDF 再运行。"); return; }
+    if (source.kind === "tex") { new Notice("LaTeX 源文件暂不支持自动高亮标注。"); return; }
     if (this.restoring || this.historyFailed || this.streaming || !this.requireKey()) return;
 
     const epoch = this.sourceEpoch;
@@ -1213,6 +1227,16 @@ export class AIReaderView extends ItemView {
   // ------------------------------------------------- navigation & previews
   private async revealSourceFile(source: SourceDoc) {
     const { workspace } = this.app;
+    if (source.kind === "tex") {
+      const studioLeaf = workspace.getLeavesOfType(LATEX_STUDIO_VIEW_TYPE).find(leaf => {
+        const f = (leaf.view as any).getActiveVaultFile?.() ?? (leaf.view as any).file;
+        return f === source.file || f?.path === source.file.path;
+      });
+      if (studioLeaf) {
+        await workspace.revealLeaf(studioLeaf);
+        return studioLeaf;
+      }
+    }
     const existing = workspace.getLeavesOfType(source.kind === "pdf" ? "pdf" : "markdown")
       .find(leaf => (leaf.view as MarkdownView).file === source.file);
     if (existing) {
@@ -1241,13 +1265,19 @@ export class AIReaderView extends ItemView {
     }
     const leaf = await this.revealSourceFile(source);
     if (this.source !== source) return;
+    if (leaf.view?.getViewType?.() === LATEX_STUDIO_VIEW_TYPE) {
+      const line = (block.line != null ? block.line : Math.max(0, (Number(block.pageLabel) || 1) - 1)) + 1;
+      (leaf.view as any).jumpToLine?.(line, "search");
+      return;
+    }
     const view = leaf.view as MarkdownView;
     const editor = view && view.editor;
     if (editor && block.startOffset != null) {
       try {
         const text = editor.getValue();
-        const target = verifyBlock ? verifyBlock(parseMarkdownBlocks(text)) : block;
-        const range = annotationId ? annotationTextRange(text, annotationId) :
+        const parse = source.kind === "tex" ? parseLatexBlocks : parseMarkdownBlocks;
+        const target = verifyBlock ? verifyBlock(parse(text)) : block;
+        const range = annotationId && source.kind === "md" ? annotationTextRange(text, annotationId) :
           target?.startOffset != null && target.endOffset != null ? [target.startOffset, target.endOffset] : undefined;
         if (!range) { new Notice("原文中无法唯一定位这处引用"); return; }
         const from = editor.offsetToPos(range[0]);
@@ -1273,7 +1303,7 @@ export class AIReaderView extends ItemView {
   // --------------------------------------------------------- figure vision
   private async figureDataURI(block: Block, source = this.source, signal?: AbortSignal): Promise<string> {
     if (!source) throw new Error("无文档");
-    if (source.kind !== "md" || !block.src) throw new Error("该块不是可识读的图片。");
+    if ((source.kind !== "md" && source.kind !== "tex") || !block.src) throw new Error("该块不是可识读的图片。");
     const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
     let src = block.src;
     if (/^https?:\/\//i.test(src)) {

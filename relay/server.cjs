@@ -39,7 +39,7 @@ function createRelay(deviceKey, tls) {
     entry.resolve(result);
   }
 
-  const sockets = new WebSocketServer({noServer:true, maxPayload:512 * 1024, perMessageDeflate:false});
+  const sockets = new WebSocketServer({noServer:true, maxPayload:10 * 1024 * 1024, perMessageDeflate:false});
   let handshakes = 0;
   server.on('upgrade', (req, socket, head) => {
     if (req.url !== '/device' || req.headers.origin || handshakes >= 4 || sockets.clients.size >= 8) return socket.destroy();

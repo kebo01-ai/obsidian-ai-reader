@@ -70,7 +70,7 @@ module.exports = async ({VaultMcp}) => {
     for (let i=0; m.localState !== '已就绪' && i<100; i++) await new Promise(r=>setTimeout(r,20));
     const localProbe = await m.testConnection('local', signal);
     assert.equal(localProbe.state, 'ready', localProbe.text);
-    assert.match(localProbe.text, /5 个工具/);
+    assert.match(localProbe.text, /14 个工具/);
     const key = crypto.randomBytes(32).toString('hex');
     const relay = require('../relay/server.cjs').createRelay(key);
     relay.listen(0, '127.0.0.1');
@@ -81,7 +81,7 @@ module.exports = async ({VaultMcp}) => {
       for (let i=0; m.remoteState !== '已连接' && i<100; i++) await new Promise(r=>setTimeout(r,20));
       const result = await m.testConnection('remote', signal);
       assert.equal(result.state, 'ready', result.text);
-      assert.match(result.text, /5 个工具/);
+      assert.match(result.text, /14 个工具/);
       assert.equal(m.lastRead, undefined);
       await m.configure(remote, '/', '/');
       const relayConfig = JSON.parse(m.clientConfig('remote','json')).mcpServers['ai-reader'];
@@ -109,7 +109,12 @@ module.exports = async ({VaultMcp}) => {
     } finally {await old.close();}
     c=new Client({name:'fixture',version:'1'});
     await c.connect(new StreamableHTTPClientTransport(address,{requestInit:{headers:{Authorization:'Bearer '+token}}}));
-    assert.deepEqual((await c.listTools()).tools.map(t=>t.name).sort(),['get_document_context','list_notes','read_note','read_section','search_notes']);
+    const defaultReadTools = [
+      'get_document_context','get_project_stats','list_files','list_history','list_locks',
+      'list_notes','list_projects','read_agents_md','read_file','read_note','read_section',
+      'render_pdf_page','search_files','search_notes'
+    ];
+    assert.deepEqual((await c.listTools()).tools.map(t=>t.name).sort(),defaultReadTools);
     const schema = (await c.listTools()).tools.find(t=>t.name==='search_notes').inputSchema.properties.mode;
     assert.deepEqual(schema.enum,['all','path']);
     assert.equal(schema.default,'all');
@@ -219,7 +224,7 @@ module.exports = async ({VaultMcp}) => {
     assert.throws(()=>m.configure(options,'Papers','Other'),/可写范围/);
     assert.throws(()=>m.configure(options,'Papers','/'),/可写范围/);
     await m.configure(options,'/','Papers');
-    assert.match((await m.testConnection('local', signal)).text, /13 个工具/);
+    assert.match((await m.testConnection('local', signal)).text, /31 个工具/);
     const testPath = 'Papers/new.md';
     const parsed = async (name,args) => {
       const answer = await tool(name,args);
@@ -277,7 +282,7 @@ module.exports = async ({VaultMcp}) => {
       assert.equal((await tool('create_note',{path,content:'blocked'})).isError,true,path);
     }
     await m.configure(options,'/');
-    assert.deepEqual((await c.listTools()).tools.map(t=>t.name).sort(),['get_document_context','list_notes','read_note','read_section','search_notes']);
+    assert.deepEqual((await c.listTools()).tools.map(t=>t.name).sort(),defaultReadTools);
     assert.equal((await tool('create_note',{path:'Blocked.md',content:'blocked'})).isError,true);
     await m.configure(options,'Other');
     assert.equal(m.clientConfig('local','json'),copied);

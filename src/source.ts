@@ -158,6 +158,230 @@ export function parseMarkdownBlocks(text: string): Block[] {
   return blocks;
 }
 
+function unescapedPercentIndex(line: string): number {
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "%") {
+      let slashes = 0;
+      for (let k = i - 1; k >= 0 && line[k] === "\\"; k--) slashes++;
+      if (slashes % 2 === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function stripLatexComment(line: string): string {
+  const clean = line.endsWith("\r") ? line.slice(0, -1) : line;
+  const p = unescapedPercentIndex(clean);
+  return p >= 0 ? clean.slice(0, p) : clean;
+}
+
+function extractBraceContent(str: string, openIdx: number): { content: string; endIdx: number } | null {
+  if (str[openIdx] !== "{") return null;
+  let depth = 0;
+  for (let i = openIdx; i < str.length; i++) {
+    if (str[i] === "\\") { i++; continue; }
+    if (str[i] === "{") depth++;
+    else if (str[i] === "}") {
+      depth--;
+      if (depth === 0) return { content: str.slice(openIdx + 1, i), endIdx: i + 1 };
+    }
+  }
+  return null;
+}
+
+const LATEX_HEADING = /^(\s*)\\(?:part|chapter|section|subsection|subsubsection)\*?(?:\[[^\]]*\])?\{/;
+const LATEX_MATH_ENV = /^\s*\\begin\{((?:equation|align|gather|multline|flalign|alignat|eqnarray)\*?)\}/;
+const LATEX_TABLE_ENV = /^\s*\\begin\{(table\*?|longtable)\}/;
+const LATEX_CODE_ENV = /^\s*\\begin\{((?:verbatim|lstlisting|minted)\*?)\}/;
+const LATEX_IMG = /\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/;
+
+// Parse a LaTeX (.tex) document into blocks while preserving accurate line
+// numbers and character offsets into the original source text.
+export function parseLatexBlocks(text: string): Block[] {
+  const starts = lineStarts(text);
+  const blocks: Block[] = [];
+  const ref = { id: 0 };
+  const push = (type: Block["type"], raw: string, startOffset: number, endOffset: number, src?: string) => {
+    const t = type === "math" || type === "table" || type === "code" ? raw : norm(raw);
+    if (!t && type !== "image") return;
+    const line = lineAt(starts, startOffset);
+    blocks.push({
+      id: ref.id++, type, text: t, startOffset, endOffset, line,
+      endLine: lineAt(starts, Math.max(startOffset, endOffset - 1)), src, pageLabel: String(line + 1),
+    });
+  };
+
+  const lines = text.split("\n");
+  const lineLen = (s: string) => s.length + 1;
+  const isSpecial = (s: string) =>
+    LATEX_HEADING.test(s) || LATEX_MATH_ENV.test(s) || LATEX_TABLE_ENV.test(s) ||
+    LATEX_CODE_ENV.test(s) || /^\s*\$\$/.test(s) || /^\s*\\\[/.test(s) || LATEX_IMG.test(s);
+
+  const consumeEnv = (startIdx: number, startOff: number, envName: string, stripComments: boolean) => {
+    const endToken = `\\end{${envName}}`;
+    let j = startIdx;
+    let end = startOff;
+    while (j < lines.length) {
+      end += lineLen(lines[j]);
+      const probe = stripComments ? stripLatexComment(lines[j]) : lines[j];
+      if (probe.includes(endToken)) { j++; break; }
+      j++;
+    }
+    return { next: j, end: Math.min(end, text.length) };
+  };
+
+  let i = 0;
+  let offset = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const lineStart = offset;
+    const stripped = stripLatexComment(line);
+
+    // blank line or pure % comment line
+    if (!stripped.trim()) {
+      offset += lineLen(line);
+      i++;
+      continue;
+    }
+
+    // code / verbatim environment
+    const codeMatch = stripped.match(LATEX_CODE_ENV);
+    if (codeMatch) {
+      const { next, end } = consumeEnv(i, offset, codeMatch[1], false);
+      push("code", text.slice(lineStart, end), lineStart, end);
+      for (let k = i; k < next; k++) offset += lineLen(lines[k]);
+      i = next;
+      continue;
+    }
+
+    // table environment
+    const tableMatch = stripped.match(LATEX_TABLE_ENV);
+    if (tableMatch) {
+      const { next, end } = consumeEnv(i, offset, tableMatch[1], true);
+      push("table", text.slice(lineStart, end), lineStart, end);
+      for (let k = i; k < next; k++) offset += lineLen(lines[k]);
+      i = next;
+      continue;
+    }
+
+    // math environment (\begin{equation|align|gather|multline}...)
+    const mathEnvMatch = stripped.match(LATEX_MATH_ENV);
+    if (mathEnvMatch) {
+      const { next, end } = consumeEnv(i, offset, mathEnvMatch[1], true);
+      push("math", text.slice(lineStart, end), lineStart, end);
+      for (let k = i; k < next; k++) offset += lineLen(lines[k]);
+      i = next;
+      continue;
+    }
+
+    // display math $$ ... $$
+    if (/^\s*\$\$/.test(stripped)) {
+      let j = i;
+      let end = offset;
+      if (/\$\$.*\$\$\s*$/.test(stripped) && stripped.trim() !== "$$") {
+        end = offset + lineLen(line);
+        j = i + 1;
+      } else {
+        end += lineLen(line);
+        j = i + 1;
+        while (j < lines.length) {
+          end += lineLen(lines[j]);
+          if (/\$\$\s*$/.test(stripLatexComment(lines[j]))) { j++; break; }
+          j++;
+        }
+      }
+      const clampedEnd = Math.min(end, text.length);
+      push("math", text.slice(lineStart, clampedEnd), lineStart, clampedEnd);
+      for (let k = i; k < j; k++) offset += lineLen(lines[k]);
+      i = j;
+      continue;
+    }
+
+    // display math \[ ... \]
+    if (/^\s*\\\[/.test(stripped)) {
+      let j = i;
+      let end = offset;
+      if (stripped.includes("\\]")) {
+        end = offset + lineLen(line);
+        j = i + 1;
+      } else {
+        end += lineLen(line);
+        j = i + 1;
+        while (j < lines.length) {
+          end += lineLen(lines[j]);
+          if (stripLatexComment(lines[j]).includes("\\]")) { j++; break; }
+          j++;
+        }
+      }
+      const clampedEnd = Math.min(end, text.length);
+      push("math", text.slice(lineStart, clampedEnd), lineStart, clampedEnd);
+      for (let k = i; k < j; k++) offset += lineLen(lines[k]);
+      i = j;
+      continue;
+    }
+
+    // sectioning heading
+    const headingMatch = stripped.match(LATEX_HEADING);
+    if (headingMatch) {
+      const openIdx = headingMatch[0].length - 1;
+      const extracted = extractBraceContent(stripped, openIdx);
+      const title = extracted ? extracted.content : stripped.slice(openIdx + 1).replace(/\}\s*$/, "");
+      const startOff = lineStart + headingMatch[1].length;
+      const endOff = lineStart + (extracted ? extracted.endIdx : stripped.trimEnd().length);
+      push("heading", title, startOff, endOff);
+      offset += lineLen(line);
+      i++;
+      continue;
+    }
+
+    // image (\includegraphics[...]{...})
+    const imgMatch = stripped.match(LATEX_IMG);
+    if (imgMatch) {
+      const trimmedStart = stripped.length - stripped.trimStart().length;
+      const trimmedEnd = stripped.trimEnd().length;
+      push("image", stripped.trim(), lineStart + trimmedStart, lineStart + trimmedEnd, imgMatch[1].trim());
+      offset += lineLen(line);
+      i++;
+      continue;
+    }
+
+    // prose paragraph: accumulate consecutive non-blank, non-comment, non-special lines
+    let j = i;
+    let curOff = offset;
+    let clean = "";
+    const origIdx: number[] = [];
+    while (j < lines.length) {
+      const sj = stripLatexComment(lines[j]);
+      if (!sj.trim() || isSpecial(sj)) break;
+      if (clean.length > 0) {
+        clean += "\n";
+        origIdx.push(curOff - 1);
+      }
+      for (let c = 0; c < sj.length; c++) {
+        clean += sj[c];
+        origIdx.push(curOff + c);
+      }
+      curOff += lineLen(lines[j]);
+      j++;
+    }
+    if (clean) {
+      for (const sent of splitSentences(clean)) {
+        if (!norm(sent.text)) continue;
+        let s = sent.start;
+        let e = sent.end;
+        while (s < e && /\s/.test(clean[s])) s++;
+        while (e > s && /\s/.test(clean[e - 1])) e--;
+        if (s >= e) continue;
+        push("paragraph", clean.slice(s, e), origIdx[s], origIdx[e - 1] + 1);
+      }
+    }
+    for (let k = i; k < j; k++) offset += lineLen(lines[k]);
+    i = j;
+  }
+  return blocks;
+}
+
 export function figKind(type: string): string { return type === "image" ? "图" : type === "table" ? "表" : "公式"; }
 
 export function figIndex(blocks: Block[], budget = Infinity): string {

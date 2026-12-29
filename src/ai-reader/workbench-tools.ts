@@ -4,6 +4,7 @@ import type MakeMDPlugin from "../main";
 import { FILE_TREE_VIEW_TYPE } from "../makemd/adapters/obsidian/ui/navigator/viewTypes";
 import { openHomepage } from "./homepage";
 import { homeWidgetTitles } from "./home-widget-config";
+import { NewLatexProjectModal } from "./latex/modals";
 
 type Collection = "document" | "base" | "drawing";
 
@@ -108,6 +109,13 @@ class WorkbenchTools extends SuggestModal<Tool> {
       }},
       {label: "打开数据库", detail: "Bases", icon: "table-2", run: () => browse("base")},
       {label: "打开图板", detail: "Canvas · Excalidraw", icon: "shapes", run: () => browse("drawing")},
+      {label: "打开 LeafRS", detail: "LaTeX 论文协作", icon: "file-code-2", run: () => void this.host.openLatexStudio()},
+      {label: "新建 / 导入 LeafRS 项目", detail: "LaTeX 模板 · .zip", icon: "folder-plus", run: () => {
+        if (!this.host.latexManager) { new Notice("LeafRS 仅支持桌面本地 Vault。"); return; }
+        new NewLatexProjectModal(this.app, this.host.latexManager, proj => {
+          void this.host.openLatexStudio(proj.id, proj.main_file);
+        }).open();
+      }},
       {label: "回到首页", detail: "工作空间", icon: "house", run: () => openHomepage(this.host)},
     ];
     if (active?.extension === "md") tools.push({label: "添加首页小组件", detail: active.basename, icon: "panels-top-left",
