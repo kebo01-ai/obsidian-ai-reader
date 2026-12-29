@@ -223,7 +223,7 @@ export class VaultMcp {
     if (local && this.config.local) {
       this.localState = '正在监听';
       const port = this.config.port;
-      const server = this.server = createServer({requestTimeout:15000, headersTimeout:10000}, mcpHttp(r => this.dispatch(r,'local'), port, token => this.authorizeToken(token) ? undefined : fail(401, 'Invalid agent credential')));
+      const server = this.server = createServer({requestTimeout:95000, headersTimeout:10000}, mcpHttp(r => this.dispatch(r,'local'), port, token => this.authorizeToken(token) ? undefined : fail(401, 'Invalid agent credential')));
       server.on('error', () => { if (this.server === server) { this.localState = '监听失败，请检查端口'; this.notify(); } });
       server.listen(port,'127.0.0.1', () => { if (this.server === server) { this.localState = '已就绪'; this.notify(); } });
     }
@@ -237,7 +237,7 @@ export class VaultMcp {
     try {
       const url = deviceAddress(this.config.url);
       const Socket = require('ws');
-      ws = new Socket(url, {maxPayload: 10 * 1024 * 1024, perMessageDeflate: false, ...(this.config.caPem ? {ca: this.config.caPem} : {})});
+      ws = new Socket(url, {maxPayload: 16 * 1024 * 1024, perMessageDeflate: false, ...(this.config.caPem ? {ca: this.config.caPem} : {})});
       ws.onerror = () => {}; // The close event drives reconnection.
       this.socket = ws;
     }
@@ -252,14 +252,19 @@ export class VaultMcp {
     ws.onmessage = async e => {
       if (this.socket !== ws) return;
       try {
-        if (typeof e.data !== 'string' || e.data.length > 10 * 1024 * 1024) return ws.close();
+        if (typeof e.data !== 'string' || e.data.length > 16 * 1024 * 1024) return ws.close();
         const msg = JSON.parse(e.data);
         if (msg.ready === true) {
           clearTimeout(timeout); ready = true; this.remoteState = '已连接'; this.notify(); return;
         }
         if (!ready || typeof msg.id !== 'string' || msg.id.length > 80) return ws.close();
         const result = await this.dispatch(msg.request,'remote');
-        if (this.socket === ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id:msg.id,...result}));
+        const payload = JSON.stringify({id:msg.id,...result});
+        setTimeout(() => {
+          if (this.socket === ws && ws.readyState === WebSocket.OPEN) {
+            try { ws.send(payload); } catch { ws.close(); }
+          }
+        }, 0);
       } catch { ws.close(); }
     };
     ws.onclose = event => {

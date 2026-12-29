@@ -234,7 +234,10 @@ module.exports = async ({ VaultMcp, LatexLockManager, LatexProjectManager, parse
       intent: "Upload 400 DPI figure",
     });
     assert.equal(syncFig.isError, false);
-    const binaryPayload = Buffer.alloc(260 * 1024, 0x5a);
+    const binaryPayload = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x80]),
+      Buffer.alloc(260 * 1024, 0x5a),
+    ]);
     const base64Payload = binaryPayload.toString("base64");
     assert.ok(base64Payload.length > 340_000);
     const writeFig = await callJson("write_file", {
@@ -246,6 +249,25 @@ module.exports = async ({ VaultMcp, LatexLockManager, LatexProjectManager, parse
     assert.equal(writeFig.data.bytes, binaryPayload.byteLength);
     const writtenFig = await fs.readFile(path.join(base, "Papers/AgentCreated/figures/fig1_400dpi.png"));
     assert.equal(Buffer.compare(writtenFig, binaryPayload), 0);
+
+    // Overwriting an existing binary file using sync_before_edit's version_hash must NOT hit STALE_VERSION
+    const resyncFig = await callJson("sync_before_edit", {
+      project_id: "Papers/AgentCreated",
+      path: "figures/fig1_400dpi.png",
+      intent: "Overwrite existing PNG with expected_hash",
+    });
+    assert.equal(resyncFig.isError, false);
+    assert.equal(resyncFig.data.is_binary, true);
+    assert.equal(resyncFig.data.version_hash, writeFig.data.version_hash);
+    const updatedBin = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xfe, 0xed, 0x00, 0x01]);
+    const overwriteFig = await callJson("write_file", {
+      project_id: "Papers/AgentCreated",
+      path: "figures/fig1_400dpi.png",
+      base64_content: updatedBin.toString("base64"),
+      expected_hash: resyncFig.data.version_hash,
+    });
+    assert.equal(overwriteFig.isError, false, String(overwriteFig.data));
+    assert.equal(overwriteFig.data.bytes, updatedBin.byteLength);
 
     // create_project with built-in template
     const createdTmpl = await callJson("create_project", {

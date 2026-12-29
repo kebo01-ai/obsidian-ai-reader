@@ -129,7 +129,7 @@ export function registerLatexMcpTools(
       inputSchema: {
         project_id: projectIdSchema,
         page: z.number().int().min(1).describe("1-indexed PDF page number"),
-        dpi: z.number().int().min(72).max(300).optional().describe("Render resolution in DPI (default 150)"),
+        dpi: z.number().int().min(72).max(150).optional().describe("Render resolution in DPI (72–150, default 120)"),
       },
     },
     async a => {

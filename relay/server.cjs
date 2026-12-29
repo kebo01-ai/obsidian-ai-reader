@@ -17,13 +17,13 @@ function createRelay(deviceKey, tls) {
   const pending = new Map();
   let device;
   let grants = new Set();
-  const server = (tls ? https : http).createServer({...tls, requestTimeout:15000, headersTimeout:10000}, mcpHttp(request => {
+  const server = (tls ? https : http).createServer({...tls, requestTimeout:90000, headersTimeout:10000}, mcpHttp(request => {
     if (!device || device.readyState !== WebSocket.OPEN) return fail(503, 'Vault offline');
     if (!grants.has(digest(request.token).toString('hex'))) return fail(401, 'Invalid agent credential');
     if (pending.size >= 8) return fail(429, 'Vault busy');
     const id = randomUUID();
     return new Promise(resolve => {
-      const timer = setTimeout(() => finish(id, fail(504, 'Vault request timed out')), 12000);
+      const timer = setTimeout(() => finish(id, fail(504, 'Vault request timed out')), 85000);
       pending.set(id, {resolve, timer});
       device.send(JSON.stringify({id, request}), error => { if (error) finish(id, fail(503, 'Vault disconnected')); });
     });
@@ -39,7 +39,7 @@ function createRelay(deviceKey, tls) {
     entry.resolve(result);
   }
 
-  const sockets = new WebSocketServer({noServer:true, maxPayload:10 * 1024 * 1024, perMessageDeflate:false});
+  const sockets = new WebSocketServer({noServer:true, maxPayload:16 * 1024 * 1024, perMessageDeflate:false});
   let handshakes = 0;
   server.on('upgrade', (req, socket, head) => {
     if (req.url !== '/device' || req.headers.origin || handshakes >= 4 || sockets.clients.size >= 8) return socket.destroy();
@@ -74,9 +74,9 @@ function createRelay(deviceKey, tls) {
         if (device !== ws) return;
         if (msg.grants) { grants = grantSet(msg.grants); return; }
         if (!pending.has(msg.id)) return;
-        if (!Number.isInteger(msg.status) || msg.status < 200 || msg.status > 599 || typeof msg.body !== 'string') return ws.close(1008);
+        if (!Number.isInteger(msg.status) || msg.status < 200 || msg.status > 599 || typeof msg.body !== 'string') return ws.close(1011);
         finish(msg.id, {status:msg.status, body:msg.body});
-      } catch { ws.close(1008); }
+      } catch { ws.close(authenticated ? 1011 : 1008); }
     });
     ws.on('close', () => {
       releaseHandshake();

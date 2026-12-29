@@ -473,17 +473,26 @@ export class LatexProjectManager {
     }
 
     let exists = true;
+    let isBinary = false;
     let content = "";
+    let byteLength = 0;
     let versionHash = sha256("");
     try {
-      content = await readFile(abs, "utf8");
-      versionHash = sha256(content);
+      const raw = await readFile(abs);
+      byteLength = raw.byteLength;
+      versionHash = sha256(raw);
+      const ext = extname(rel).toLowerCase();
+      const binaryExts = new Set([".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".eps", ".zip", ".ttf", ".otf", ".woff", ".woff2"]);
+      isBinary = binaryExts.has(ext) || raw.subarray(0, 8192).includes(0);
+      if (!isBinary) {
+        content = raw.toString("utf8");
+      }
     } catch {
       exists = false;
     }
 
-    const lines = exists ? content.split(/\r?\n/) : [];
-    const includeFull = exists && lines.length <= 250;
+    const lines = exists && !isBinary ? content.split(/\r?\n/) : [];
+    const includeFull = exists && !isBinary && lines.length <= 250;
     const recentSnapshots = await listSnapshots(dir, 3).catch(() => []);
     const agents = await this.readAgentsMd(id, scope);
 
@@ -491,15 +500,18 @@ export class LatexProjectManager {
       project_id: id,
       path: rel,
       exists,
+      ...(isBinary ? { is_binary: true, bytes: byteLength } : {}),
       lock: acquired.lock,
       renewed: acquired.renewed,
       version_hash: versionHash,
       total_lines: lines.length,
-      ...(includeFull
-        ? { content: lines.map((l, idx) => `${idx + 1}: ${l}`).join("\n") }
-        : exists
-          ? { content_hint: `File has ${lines.length} lines (>250). Call read_file with start_line/end_line to inspect specific ranges.` }
-          : { content_hint: "New file — ready to create with write_file." }),
+      ...(isBinary
+        ? { content_hint: `Binary file (${byteLength} bytes). Use write_file with base64_content and this version_hash as expected_hash to overwrite.` }
+        : includeFull
+          ? { content: lines.map((l, idx) => `${idx + 1}: ${l}`).join("\n") }
+          : exists
+            ? { content_hint: `File has ${lines.length} lines (>250). Call read_file with start_line/end_line to inspect specific ranges.` }
+            : { content_hint: "New file — ready to create with write_file." }),
       active_locks: this.locks.list(id),
       recent_snapshots: recentSnapshots,
       ...(agents.exists ? { agents_md: { path: agents.path, version: agents.version, content: agents.content } } : {}),

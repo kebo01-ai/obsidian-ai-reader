@@ -428,14 +428,15 @@ export async function compileLatexProject(
 export async function renderPdfPageToPng(
   pdfAbsPath: string,
   page: number,
-  dpi = 150,
+  dpi = 120,
   customBinDir?: string
 ): Promise<{ base64: string; mimeType: "image/png"; page: number; dpi: number }> {
   const pdftoppm = await findBinary("pdftoppm", customBinDir);
   if (!pdftoppm) {
     throw Error("PDFTOPPM_NOT_FOUND: pdftoppm (poppler) is required to render PDF pages as PNG.");
   }
-  const clampedDpi = Math.max(72, Math.min(300, Math.floor(dpi || 150)));
+  // Clamp DPI to <=150 to keep PNG payloads bounded and avoid Electron HandleWrap::OnClose SIGSEGV on >1MB buffers.
+  const clampedDpi = Math.max(72, Math.min(150, Math.floor(dpi || 120)));
   const pageNum = Math.max(1, Math.floor(page || 1));
   const { stdout } = await execFileAsync(
     pdftoppm,
@@ -443,10 +444,12 @@ export async function renderPdfPageToPng(
     {
       env: buildTexEnv(customBinDir),
       encoding: "buffer" as any,
-      maxBuffer: 32 * 1024 * 1024,
+      maxBuffer: 16 * 1024 * 1024,
       timeout: 30000,
     }
   );
+  // Yield off the libuv child_process HandleWrap::OnClose callback tick before encoding/sending large buffers.
+  await new Promise(resolve => setTimeout(resolve, 0));
   const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout as any);
   if (!buf.length) throw Error(`RENDER_FAILED: Page ${pageNum} produced empty image (out of range?).`);
   return {
