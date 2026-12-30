@@ -1,8 +1,8 @@
 # AI-Reader for Obsidian — developer notes
 
 An Obsidian desktop plugin (TypeScript + esbuild) with stable plugin ID `ai-reader` and a standalone theme in `themes/Reading Atlas/`. It combines the AI Reader feature set with the vendored Make.md workspace implementation. The AI Reader layer is under `src/ai-reader/`; Make.md sources are under `src/makemd/`; the unified entry point is `src/main.ts`.
-The panel is an `ItemView` in `src/view.ts`; the AI Reader feature adapter is `src/ai-reader/plugin.ts`; the provider layer is `src/llm.ts`;
-document parsing is `src/source.ts`; highlights-into-note are `src/annotate.ts`;
+The panel is an `ItemView` in `src/view.ts`; the AI Reader feature adapter is `src/ai-reader/plugin.ts`; the LeafRS collaborative LaTeX Studio and its 18 MCP tools live under `src/ai-reader/latex/`; the unified Vault MCP server (Markdown, PDF, and LeafRS) lives under `src/ai-reader/mcp/`; the provider layer is `src/llm.ts`;
+document parsing is `src/source.ts` (`parseMarkdownBlocks` + `parseLatexBlocks`); highlights-into-note are `src/annotate.ts`;
 the tool-calling agent is `src/agent.ts`. Run the headless test suite with `npm test`.
 
 ## Workflow (read before committing)
@@ -43,6 +43,7 @@ the tool-calling agent is `src/agent.ts`. Run the headless test suite with `npm 
   highlight annotations with optional comments, which PDF++ can also use.
 - **MarkdownRenderer** is `MarkdownRenderer.render(app, md, el, sourcePath, component)`.
   Pass a real `Component` (the view or the plugin) so child renders are cleaned up.
+- **LeafRS LaTeX Studio** (`src/ai-reader/latex/`) requires desktop `FileSystemAdapter` for local TeX compilation, Git snapshots, and `pdftoppm` (`render_pdf_page`). `.tex` files are guarded against HTML `<mark>` highlight writes in `src/view.ts`.
 
 ## Mapping to the Zotero original
 

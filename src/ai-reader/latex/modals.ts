@@ -2,95 +2,15 @@ import { App, Modal, Notice, Setting } from "obsidian";
 import { ui } from "../ui-language";
 import type { VaultMcp, ClientFormat, Connection } from "../mcp/service";
 import { inside, vaultRootScope } from "../mcp/scope";
-import { detectToolchain } from "./compiler";
 import type { LatexProjectManager } from "./projects";
 import { LATEX_TEMPLATES } from "./templates";
-import type { LatexEngine, LatexProject, LatexSettings } from "./types";
+import type { LatexProject } from "./types";
 
 function projectInScope(projectId: string, folder?: string): boolean {
   if (!folder) return false;
   if (folder === vaultRootScope) return true;
   if (!projectId || projectId === ".") return false;
   return inside(projectId, folder);
-}
-
-export interface LatexInputModalOptions {
-  title: string;
-  label: string;
-  description?: string;
-  placeholder?: string;
-  defaultValue?: string;
-  submitText?: string;
-  allowEmpty?: boolean;
-  onSubmit: (value: string) => void | Promise<void>;
-}
-
-/**
- * Reusable Obsidian Modal replacing browser window.prompt() for creating files,
- * renaming paths, naming Git snapshots, etc.
- */
-export class LatexInputModal extends Modal {
-  constructor(app: App, private opts: LatexInputModalOptions) {
-    super(app);
-  }
-
-  onOpen() {
-    this.modalEl.addClass("air-dialog", "air-latex-modal");
-    this.titleEl.setText(this.opts.title);
-    const root = this.contentEl;
-
-    let value = this.opts.defaultValue ?? "";
-    let inputEl: HTMLInputElement | null = null;
-    let submitBtnEl: HTMLButtonElement | null = null;
-
-    const doSubmit = async () => {
-      const trimmed = value.trim();
-      if (!trimmed && !this.opts.allowEmpty) {
-        new Notice(ui("请输入内容", "Please enter a value."));
-        inputEl?.focus();
-        return;
-      }
-      if (submitBtnEl) submitBtnEl.disabled = true;
-      try {
-        await this.opts.onSubmit(trimmed);
-        this.close();
-      } catch (e: any) {
-        new Notice(e?.message || String(e));
-      } finally {
-        if (submitBtnEl) submitBtnEl.disabled = false;
-      }
-    };
-
-    const setting = new Setting(root).setName(this.opts.label);
-    if (this.opts.description) setting.setDesc(this.opts.description);
-    setting.addText(t => {
-      t.setValue(value);
-      if (this.opts.placeholder) t.setPlaceholder(this.opts.placeholder);
-      t.onChange(v => { value = v; });
-      inputEl = t.inputEl;
-      t.inputEl.addClass("air-latex-input-full");
-      t.inputEl.addEventListener("keydown", ev => {
-        if (ev.key === "Enter" && !ev.isComposing) {
-          ev.preventDefault();
-          void doSubmit();
-        }
-      });
-    });
-
-    const actions = new Setting(root).setClass("air-dialog-actions");
-    actions.addButton(b => b.setButtonText(ui("取消", "Cancel")).onClick(() => this.close()));
-    actions.addButton(b => {
-      submitBtnEl = b.buttonEl;
-      b.setButtonText(this.opts.submitText || ui("确定", "Confirm"))
-        .setCta()
-        .onClick(() => void doSubmit());
-    });
-
-    setTimeout(() => {
-      inputEl?.focus();
-      inputEl?.select();
-    }, 10);
-  }
 }
 
 export class NewLatexProjectModal extends Modal {
@@ -523,81 +443,5 @@ export class LatexMcpModal extends Modal {
     if (manager?.locks) {
       this.unsubLocks = manager.locks.watch(() => renderLocks());
     }
-  }
-}
-
-export class LatexSettingsModal extends Modal {
-  constructor(
-    app: App,
-    private settings: LatexSettings,
-    private onSave: (next: LatexSettings) => Promise<void>
-  ) {
-    super(app);
-  }
-
-  async onOpen() {
-    this.modalEl.addClass("air-dialog", "air-latex-modal");
-    this.titleEl.setText(ui("LeafRS 设置与工具链检测", "LeafRS Settings & Toolchain"));
-    const root = this.contentEl;
-    const draft: LatexSettings = { ...this.settings };
-
-    const statusEl = root.createDiv("air-latex-toolchain-status");
-    const refreshToolchain = async () => {
-      statusEl.empty();
-      statusEl.createDiv({ cls: "air-latex-toolchain-title", text: ui("本机 TeX 工具链检测", "Local TeX Toolchain") });
-      const grid = statusEl.createDiv("air-latex-toolchain-grid");
-      const found = await detectToolchain(draft.texBinPath);
-      for (const [bin, resolved] of Object.entries(found)) {
-        const badge = grid.createSpan({
-          cls: "air-latex-bin-badge " + (resolved ? "is-ok" : "is-missing"),
-          text: `${resolved ? "✓" : "✗"} ${bin}`,
-        });
-        if (resolved) badge.setAttr("title", resolved);
-      }
-      if (!found.pdflatex && !found.xelatex && !found.lualatex && !found.tectonic) {
-        statusEl.createDiv({
-          cls: "air-latex-toolchain-hint",
-          text: ui(
-            "未检测到 TeX 编译引擎。macOS 可通过 `brew install --cask basictex` 或 `brew install tectonic` 安装，安装后点此重新检测或在下方填入 bin 路径。",
-            "No TeX engine found. On macOS, install via `brew install --cask basictex` or `brew install tectonic`, then re-check or specify the bin directory below."
-          ),
-        });
-      }
-    };
-    void refreshToolchain();
-
-    new Setting(root)
-      .setName(ui("自定义 TeX bin 目录", "Custom TeX bin directory"))
-      .setDesc(ui("留空则自动探测 /Library/TeX/texbin、/opt/homebrew/bin 与 PATH。", "Leave empty to auto-detect /Library/TeX/texbin, /opt/homebrew/bin, and PATH."))
-      .addText(t => t.setValue(draft.texBinPath).setPlaceholder("/Library/TeX/texbin").onChange(v => { draft.texBinPath = v.trim(); }))
-      .addButton(b => b.setButtonText(ui("重新检测", "Detect")).onClick(() => void refreshToolchain()));
-
-    new Setting(root)
-      .setName(ui("默认编译引擎", "Default TeX engine"))
-      .addDropdown(d => d
-        .addOption("pdflatex", "pdfLaTeX")
-        .addOption("xelatex", "XeLaTeX")
-        .addOption("lualatex", "LuaLaTeX")
-        .addOption("tectonic", "Tectonic")
-        .setValue(draft.defaultEngine)
-        .onChange(v => { draft.defaultEngine = v as LatexEngine; }));
-
-    new Setting(root)
-      .setName(ui("协作者显示名", "Default author name"))
-      .setDesc(ui("用于 Git 快照和 MCP 配置默认值。", "Used for Git snapshots and default MCP author."))
-      .addText(t => t.setValue(draft.defaultAuthor).onChange(v => { draft.defaultAuthor = v.trim() || "obsidian-user"; }));
-
-    new Setting(root)
-      .setName(ui("默认开启自动编译", "Auto-compile by default"))
-      .setDesc(ui("停止输入后自动触发编译（默认 700ms 防抖）。", "Automatically compile after idle typing (default 700ms debounce)."))
-      .addToggle(t => t.setValue(draft.autoCompile).onChange(v => { draft.autoCompile = v; }));
-
-    new Setting(root)
-      .setClass("air-dialog-actions")
-      .addButton(b => b.setButtonText(ui("保存设置", "Save Settings")).setCta().onClick(async () => {
-        await this.onSave(draft);
-        new Notice(ui("LeafRS 设置已保存", "LeafRS settings saved."));
-        this.close();
-      }));
   }
 }

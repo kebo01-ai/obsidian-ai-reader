@@ -5,7 +5,7 @@ import { EditorState, Compartment } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from "@codemirror/view";
 import { ui } from "../ui-language";
 import type { VaultMcp } from "../mcp/service";
-import { ApplyTemplateModal, DiffPreviewModal, LatexMcpModal, LatexSettingsModal, NewLatexProjectModal } from "./modals";
+import { ApplyTemplateModal, DiffPreviewModal, LatexMcpModal, NewLatexProjectModal } from "./modals";
 import { isAutoSnapshot, type HistoryFilter } from "./history";
 import { LatexPdfViewer } from "./pdf-viewer";
 import {

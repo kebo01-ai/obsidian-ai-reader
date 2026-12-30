@@ -2,7 +2,7 @@
 
 **Make.md 已经合入工作台源码，并构成插件宿主。** Obsidian 按 manifest 中的 ID `ai-reader` 加载 `main.js`，其默认导出是从 Make.md 演化来的 `MakeMDPlugin`。这个类直接创建工作区引擎、注册首页，再通过 `new AIReaderPlugin(this)` 挂载文档对话与编辑命令。Editing Toolbar 单独作为子组件托管。主题 Reading Atlas由 Obsidian 的外观系统加载。[插件清单](../manifest.json) · [宿主入口](../src/main.ts) · [构建入口](../esbuild.config.mjs) · [独立主题](../themes/Reading%20Atlas)
 
-[查看 README 中的架构图](../README.md#架构图)。
+[查看 README 中的架构图](../README.md#架构与开发)。
 
 ## Make.md 在哪里运行，数据归谁管
 
@@ -17,6 +17,7 @@
 | 空间定义、数据和布局 | 空间数据子目录中的 `def.json` 描述空间。启用隐藏存储时，`context.mdb`、`views.mdb` 和 `commands.mdb` 也位于该子目录，分别承载上下文表、视图与命令。目录名可配置，当前库用 `.space`。[路径生成](../src/makemd/core/spaceManager/filesystemAdapter/spaceInfo.ts) · [MDB 路径选项](../src/makemd/core/utils/spaces/space.ts) |
 | 可重建索引 | Vault 内的 `.makemd/superstate.mdc` 和 `.makemd/fileCache.mdc` 用于恢复工作区状态和文件元数据。[文件缓存](../src/makemd/adapters/obsidian/filesystem/filesystem.ts) · [缓存持久化](../src/makemd/adapters/mdb/localCache/localCache.ts) |
 | AI 对话 | `<configDir>/plugins/ai-reader/conversations/<id>.json` 保存每段完整历史，设备本地的 `ai-reader:conversations-v1` 缓存目录和上次会话 ID。首页热图订阅有内容的会话，和侧栏共用上次选中的 ID。流式回答的中间保存只更新正文，避免触发热图重绘。[会话存储](../src/ai-reader/conversations.ts) · [活动索引](../src/ai-reader/home-pulse-source.ts) |
+| LeafRS LaTeX | 工作台设置中以 `latexSettings` 保存 TeX 路径、默认引擎、作者名和自动编译偏好；各论文目录可选存放 `.leafrs-meta.json`（主文件与引擎）及项目内 `.git` 快照。[项目管理](../src/ai-reader/latex/projects.ts) · [工作台设置](../src/ai-reader/workbench-settings.ts) |
 
 在当前 Vault 的 2026-12-03 配置快照中，独立的 `make-md` 已卸载，`ai-reader` 和 Notebook Navigator 都已启用。工作台内的 `spacesEnabled`、`contextEnabled` 为真，`navigatorEnabled` 为假，所以空间与属性正常运行，日常文件导航仍由 Notebook Navigator 提供。两者可以跟随 Obsidian 的同一个文件，使用各自的索引与界面。下文启动表里的「Spaces 初始化完成」指的就是内置 Make.md 工作区完成初始化。
 
@@ -33,6 +34,7 @@
 | Callout Manager、Image Context Menus | 插入和转换提示块，配置颜色和图标，复制图片来源、嵌入或打开原图 | 分别接入 Obsidian 的 Markdown 提示块和图片上下文菜单。[提示块](../src/ai-reader/callouts.ts) · [样式](../src/ai-reader/callout-styles.ts) · [图片菜单](../src/ai-reader/image-menu.ts) |
 | Tasks、Hover Editor | 查找全库未完成待办并跳到原行，在独立窗口编辑当前文档引用的笔记 | 复用 Obsidian 元数据和原生编辑窗口。迁入范围是这两个工作流，Tasks 查询语言和悬停编辑器的完整交互仍属原插件。[导航命令](../src/ai-reader/reading-navigation.ts) |
 | Image Converter | 为本地 PNG/JPEG 生成较小的 WebP 副本 | 工作台图片菜单按需触发转换并保存副本。[转换实现](../src/ai-reader/image-conversion.ts) |
+| LeafRS LaTeX 协作 | 三栏 LaTeX IDE、本机 TeX 编译与 SyncTeX、Git 快照/Diff、6 套会议模板及统一 Vault MCP 协作工具 | 注册 `.tex/.bib/.sty/.cls` 视图，依赖桌面端 `FileSystemAdapter`；与 AI 对话共享 `parseLatexBlocks`，在统一 MCP 下默认暴露 18 个读写/编译/锁/快照工具。[写作台视图](../src/ai-reader/latex/studio-view.ts) · [MCP 工具](../src/ai-reader/latex/mcp-tools.ts) |
 
 **独立联动。** Notebook Navigator 保持独立导航。图板选择器识别 Canvas 和 Excalidraw 文件，通过 Obsidian 打开到对应视图。PDF++ 可以读取工作台写入 PDF 的标准批注。Style Settings 等外部插件仍自行管理配置。模板中的数据库书架使用原生 Bases，分栏由工作台 CSS 实现。历史清理中的 Templater、Calendar、Metadata Menu、Projects、AnyBlock、Slides Extended、Terminal、VSCode Editor 和 Multi-Column Markdown 均未作为运行模块接入。[工作台文件选择器](../src/ai-reader/workbench-tools.ts) · [PDF 写入](../src/pdf-annotate.ts) · [首页布局](../src/ai-reader/home-library.css)
 
