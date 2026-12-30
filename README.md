@@ -72,6 +72,8 @@ npm run deploy -- --vault "/path/to/your/vault"
 
 在 Obsidian 桌面端直接编写、编译并与外部 Agent 协同打磨 LaTeX 论文，所有源码与资产均保存在本地 Vault 中。
 
+![LeafRS 协作 LaTeX 写作台：左侧文件树与 Agent 写锁标识、中间语法高亮编辑器与快捷工具条、右侧本地编译 PDF 实时预览](docs/images/leafrs.webp)
+
 - **三栏一体化 IDE**：
   - **左侧导航**：文件树（支持行内新建、重命名与删除）、章节大纲、全项目正则/子串搜索、Git 版本历史与 Diff 对比。
   - **中间编辑器**：基于 CodeMirror 6，提供 LaTeX 语法高亮、快捷插入栏、状态栏与文件内操作。
