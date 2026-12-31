@@ -7,7 +7,7 @@ import { httpText, httpStreamLines, isPrivateIP } from "./net";
 export interface UsageMeta { inTok?: number; outTok?: number; ctxChars?: number; finishReason?: string; }
 export interface StreamResult { text: string; calls: ToolCall[]; }
 
-const DEFAULT_LLM_TIMEOUT_MS = 60000;
+const DEFAULT_LLM_TIMEOUT_MS = 180000;
 
 export class LLM {
   constructor(private getSettings: () => AIReaderSettings) {}
