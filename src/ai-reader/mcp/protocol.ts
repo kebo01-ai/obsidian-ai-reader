@@ -4,9 +4,11 @@ import { z } from 'zod';
 import { SharedNotes } from './notes';
 import type { LatexProjectManager, ProjectScope } from '../latex/projects';
 import { buildLatexInstructions, registerLatexMcpTools } from '../latex/mcp-tools';
+import type { ReviewJobManager, ReviewScope } from './review';
 
 export interface Envelope {token:string; body:string; accept:string; version?:string; project?:string; author?:string}
 export interface LatexMcpContext {manager: LatexProjectManager; scope: ProjectScope}
+export interface ReviewMcpContext {manager: ReviewJobManager; scope: ReviewScope}
 const {version} = require('../../../manifest.json') as {version:string};
 const offset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).describe('Character offset to resume from (use nextOffset from the previous response)');
 const cursor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0).describe('Pagination cursor (use nextCursor from the previous response)');
@@ -20,7 +22,8 @@ export async function serveRequest(
   notes: SharedNotes,
   onRead:() => void,
   record:(event:ToolEvent) => void,
-  latex?: LatexMcpContext
+  latex?: LatexMcpContext,
+  review?: ReviewMcpContext
 ) {
   async function result(tool:string, work: Promise<object>, onRead?:() => void) {
     const start = performance.now();
@@ -35,7 +38,7 @@ export async function serveRequest(
     }
     catch (e) {
       const unavailable = !!e.code || e.message === 'Note unavailable in this share';
-      const reason = unavailable ? 'UNAVAILABLE' : /^(bad_path|outside_share|not_found|REVISION_CONFLICT|TEXT_NOT_FOUND|AMBIGUOUS_TEXT|NOTE_BUSY|NOTE_EXISTS|FILE_LOCKED|LOCK_REQUIRED|LOCK_OWNED_BY_OTHER|STALE_VERSION|PROJECT_REQUIRED|PROJECT_NOT_FOUND|FILE_NOT_FOUND|OUTSIDE_SCOPE|WRITE_DISABLED|TEX_NOT_FOUND|PDF_NOT_FOUND|GIT_ERROR):/.exec(e.message)?.[1] ?? 'TOOL_ERROR';
+      const reason = unavailable ? 'UNAVAILABLE' : /^(bad_path|outside_share|not_found|REVISION_CONFLICT|TEXT_NOT_FOUND|AMBIGUOUS_TEXT|NOTE_BUSY|NOTE_EXISTS|FILE_LOCKED|LOCK_REQUIRED|LOCK_OWNED_BY_OTHER|STALE_VERSION|PROJECT_REQUIRED|PROJECT_NOT_FOUND|FILE_NOT_FOUND|OUTSIDE_SCOPE|WRITE_DISABLED|TEX_NOT_FOUND|PDF_NOT_FOUND|GIT_ERROR|REVIEW_BUSY|REVIEW_NOT_FOUND|REVIEW_UNAVAILABLE):/.exec(e.message)?.[1] ?? 'TOOL_ERROR';
       record({tool, ms:Math.round(performance.now()-start), outcome:'error', reason});
       let message = unavailable ? 'Note unavailable in this share' : e.message;
       if (unavailable && (tool === 'read_note' || tool === 'read_section')) {
@@ -55,6 +58,9 @@ export async function serveRequest(
   ];
   if (latex) {
     instructionsParts.push(buildLatexInstructions({ project: request.project, author: request.author }, Boolean(latex.scope.writeFolder)));
+  }
+  if (review) {
+    instructionsParts.push('Async document review is enabled: call start_document_review(path, rubric?, mode?, save_to_conversation?) to start a read-only AI peer review of a shared .md, .tex, or .pdf document, then poll get_review_result(job_id, wait_ms?, cancel?).');
   }
   const instructions = instructionsParts.join(' ');
   const mcp = new McpServer({name:'ai-reader', version}, {instructions});
@@ -116,6 +122,28 @@ export async function serveRequest(
   }
   if (latex) {
     registerLatexMcpTools(mcp, latex.manager, latex.scope, { project: request.project, author: request.author }, result, onRead);
+  }
+  if (review) {
+    const reviewAnnotations = {readOnlyHint:true, destructiveHint:false, openWorldHint:true};
+    mcp.registerTool('start_document_review', {
+      description: 'Start an asynchronous, read-only AI peer review of a shared document (.md, .tex, or .pdf) using the locally configured AI-Reader model. Returns a job_id immediately; poll get_review_result for progress and structured results.',
+      annotations: reviewAnnotations,
+      inputSchema: {
+        path: z.string().min(1).max(1024).describe('Vault-relative path to a shared .md, .tex, or .pdf document'),
+        rubric: z.string().trim().min(1).max(2000).optional().describe('Optional custom review rubric or focus areas (up to 2000 chars)'),
+        mode: z.enum(['quick', 'deep']).default('quick').describe('"quick" runs a single-shot review (<=60k chars, 90s); "deep" uses a read-only multi-round inspection loop (<=8 rounds, 180s)'),
+        save_to_conversation: z.boolean().default(false).describe('If true, persist the completed review as an AI-Reader conversation so the user can open it and click [B<id>] citations'),
+      },
+    }, a => result('start_document_review', review.manager.startReview(a, review.scope), onRead));
+    mcp.registerTool('get_review_result', {
+      description: 'Check status/progress or retrieve the final structured result of a document review job. Supports long-polling via wait_ms (0–25000) and cancellation via cancel=true.',
+      annotations,
+      inputSchema: {
+        job_id: z.string().min(1).max(128).describe('Job ID returned by start_document_review'),
+        wait_ms: z.number().int().min(0).max(25000).default(0).describe('Optional milliseconds to wait for completion before returning (0–25000)'),
+        cancel: z.boolean().default(false).describe('Set true to abort a running review job'),
+      },
+    }, a => result('get_review_result', review.manager.getResult(a.job_id, a.wait_ms, a.cancel)));
   }
   const transport = new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined, enableJsonResponse:true});
   try {

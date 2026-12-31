@@ -12,10 +12,12 @@ import type { Envelope, ToolEvent } from './protocol';
 import { inside, safePath, validWriteFolder, vaultRootScope } from './scope';
 import { mcpHttp, fail } from '../../../relay/http.cjs';
 import type { LatexProjectManager } from '../latex/projects';
+import type AIReaderPlugin from '../plugin';
+import type { ReviewJobManager } from './review';
 
 type Grant = {name:string; folder:string; hash:string};
 export type Options = {local:boolean; port:number; remote:boolean; url:string; deviceKey:string; caPem?:string};
-type Share = {folder: string; writeFolder?: string; pdf?: boolean; latex?: boolean; token: string};
+type Share = {folder: string; writeFolder?: string; pdf?: boolean; latex?: boolean; review?: boolean; token: string};
 type Config = Options & {grants: Grant[]; share?: Share};
 export type Connection = 'local' | 'remote';
 export type ClientFormat = 'json' | 'toml';
@@ -57,10 +59,13 @@ export class VaultMcp {
   private active = 0;
   private editing = new Set<string>();
   private latexManager?: LatexProjectManager;
+  private reader?: AIReaderPlugin;
+  private reviewManager?: ReviewJobManager;
   constructor(private app: App, private configDir = join(homedir(), '.ai-reader', 'mcp')) {
     this.chain = this.load().catch(() => { this.localState = '无法载入本机授权配置'; this.notify(); });
   }
   attachLatexManager(manager: LatexProjectManager) { this.latexManager = manager; }
+  attachReader(reader: AIReaderPlugin) { this.reader = reader; }
   ready() { return this.chain; }
   watch(fn: () => void) { this.listeners.add(fn); fn(); return () => { this.listeners.delete(fn); }; }
   private notify() { for (const fn of this.listeners) fn(); }
@@ -103,7 +108,7 @@ export class VaultMcp {
     return action;
   }
 
-  configure(options: Options, folder: string, writeFolder = '', pdf = false, latex = true) {
+  configure(options: Options, folder: string, writeFolder = '', pdf = false, latex = true, review = false) {
     if (!Number.isInteger(options.port) || options.port < 1024 || options.port > 65535) throw Error(ui("端口范围为 1024–65535", "Choose a port from 1024 to 65535."));
     if (options.remote || options.url) deviceAddress(options.url);
     if (options.caPem) {
@@ -123,9 +128,10 @@ export class VaultMcp {
     return this.update(current => {
       let share = current.share;
       const prevLatex = share?.latex !== false;
-      if (folder && (folder !== share?.folder || writeFolder !== (share?.writeFolder ?? '') || pdf !== !!share?.pdf || latex !== prevLatex)) {
+      const prevReview = share?.review === true;
+      if (folder && (folder !== share?.folder || writeFolder !== (share?.writeFolder ?? '') || pdf !== !!share?.pdf || latex !== prevLatex || review !== prevReview)) {
         if (current.grants.length >= 256) throw Error(ui("旧授权已满，请先撤销一项", "Revoke an old grant before adding another."));
-        share = {folder, writeFolder: writeFolder || undefined, pdf, latex, token: share?.token ?? newToken()};
+        share = {folder, writeFolder: writeFolder || undefined, pdf, latex, ...(review ? {review: true} : {}), token: share?.token ?? newToken()};
       }
       const next = {...current, ...normalizedOptions, share};
       if (relayHashes(next).length > 256) throw Error(ui("旧授权已满，请先撤销一项", "Revoke an old grant before adding another."));
@@ -208,12 +214,27 @@ export class VaultMcp {
           scope: { readFolder: grant.folder, writeFolder, configDir: this.app.vault.configDir },
         };
       }
+      let reviewCtx;
+      if ('token' in grant && grant.review === true && !!this.reader?.settings.apiKey) {
+        if (!this.reviewManager) {
+          const {ReviewJobManager}: typeof import('./review') = require('./review');
+          this.reviewManager = new ReviewJobManager(this.base, this.reader);
+        }
+        reviewCtx = {
+          manager: this.reviewManager,
+          scope: {
+            readFolder: grant.folder,
+            pdfEnabled: grant.pdf === true,
+            configDir: this.app.vault.configDir,
+          },
+        };
+      }
       const result = await serveRequest(request, notes, () => {
         if (allowed()) { this.lastRead = {agent:'name' in grant ? grant.name : '共享连接', at:new Date()}; this.notify(); }
       }, event => {
         this.recentCalls.push({...event, at:new Date().toISOString(), connection});
         if (this.recentCalls.length > 100) this.recentCalls.shift();
-      }, latexCtx);
+      }, latexCtx, reviewCtx);
       return allowed() ? result : fail(401,'Access revoked');
     } catch { return fail(500,'MCP request failed'); }
     finally { this.active--; }
@@ -288,5 +309,5 @@ export class VaultMcp {
     this.server?.close(); this.server?.closeAllConnections?.(); this.server = undefined;
     this.localState = '已关闭';
   }
-  close() { this.closed = true; this.stopLocal(); this.stopRemote(); this.listeners.clear(); }
+  close() { this.closed = true; this.reviewManager?.abortAll(); this.stopLocal(); this.stopRemote(); this.listeners.clear(); }
 }

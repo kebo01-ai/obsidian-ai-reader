@@ -309,9 +309,9 @@ loadViews () {
         saveLatexSettings: next => this.saveLatexSettings(next),
         openMcpSettings: () => this.openMcpSettings(),
         openLatexSettings: () => this.openLatexSettings(),
-        askAi: async (file, prompt) => {
+        askAi: async (file, prompt, opts) => {
           const view = await this.aiReader?.activateView(file);
-          if (prompt && view) void view.send(prompt);
+          if (prompt && view) void view.send(prompt, opts);
         },
       });
     });
@@ -804,6 +804,7 @@ this.markdownAdapter = new ObsidianMarkdownFiletypeAdapter(this);
     const reader = this.aiReader = new AIReaderPlugin(this);
     await reader.onload();
     if (this.disposed) return;
+    (this.vaultMcp as any).attachReader?.(this.aiReader);
     this.workbenchSettings = new WorkbenchSettings(this.app, this, new AIReaderSettingTab(this.app, this.aiReader), new MakeMDPluginSettingsTab(this.app, this));
     this.addSettingTab(this.workbenchSettings);
     this.app.workspace.onLayoutReady(() => {

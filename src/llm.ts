@@ -7,6 +7,8 @@ import { httpText, httpStreamLines, isPrivateIP } from "./net";
 export interface UsageMeta { inTok?: number; outTok?: number; ctxChars?: number; finishReason?: string; }
 export interface StreamResult { text: string; calls: ToolCall[]; }
 
+const DEFAULT_LLM_TIMEOUT_MS = 60000;
+
 export class LLM {
   constructor(private getSettings: () => AIReaderSettings) {}
 
@@ -140,7 +142,13 @@ export class LLM {
     const arr = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.tool_calls;
     if (Array.isArray(arr)) for (const t of arr) { const i = t.index || 0; tc[i] = tc[i] || { id: "", name: "", args: "" }; if (t.id) tc[i].id = t.id; if (t.function) { if (t.function.name) tc[i].name = t.function.name; if (t.function.arguments) tc[i].args += t.function.arguments; } }
   }
-  private safeJSON(s: any): any { if (s && typeof s === "object") return s; try { return JSON.parse(s || "{}"); } catch (e) { return {}; } }
+  private safeJSON(s: any): any {
+    if (s && typeof s === "object") return s;
+    const raw = typeof s === "string" ? s.trim() : "";
+    if (!raw) return {};
+    try { return JSON.parse(raw); }
+    catch (e: any) { return { __parseError: "Invalid JSON arguments: " + (e && e.message ? e.message : String(e)) }; }
+  }
   finalizeToolCalls(tc: Record<number, any>): ToolCall[] {
     return Object.keys(tc).sort((a, b) => +a - +b).map((k) => ({ id: tc[+k].id, name: tc[+k].name, args: this.safeJSON(tc[+k].args) })).filter((c) => c.name);
   }
@@ -148,7 +156,7 @@ export class LLM {
     if (fmt === "anthropic") {
       const content = Array.isArray(data.content) ? data.content : [];
       let text = ""; const calls: ToolCall[] = [];
-      for (const c of content) { if (c.type === "text") text += c.text || ""; else if (c.type === "tool_use") calls.push({ id: c.id, name: c.name, args: c.input || {} }); }
+      for (const c of content) { if (c.type === "text") text += c.text || ""; else if (c.type === "tool_use") calls.push({ id: c.id, name: c.name, args: c.input != null ? this.safeJSON(c.input) : {} }); }
       return { text, calls, raw: content };
     }
     if (fmt === "responses") {
@@ -192,7 +200,7 @@ export class LLM {
   // -------- requests --------
   async callLLM(messages: ChatMessage[], signal?: AbortSignal): Promise<string> {
     const fmt = this.fmt();
-    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.bodyFor(fmt, messages, false) }, { signal });
+    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.bodyFor(fmt, messages, false) }, { timeoutMs: DEFAULT_LLM_TIMEOUT_MS, signal });
     if (!resp.ok) throw this.fail(resp.status, resp.text);
     const data = this.parseOrThrow(resp.text);
     if (data.error) throw new Error(typeof data.error === "string" ? data.error : (data.error.message || JSON.stringify(data.error)));
@@ -246,7 +254,7 @@ export class LLM {
   // Non-streaming tool turn (used by the agent loop).
   async toolTurn(messages: ChatMessage[], tools: any[], signal?: AbortSignal): Promise<{ text: string; calls: ToolCall[]; raw: any }> {
     const fmt = this.fmt();
-    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.toolBody(fmt, messages, tools, false) }, { signal });
+    const resp = await httpText(this.endpointFor(fmt), { method: "POST", headers: this.headersFor(fmt), body: this.toolBody(fmt, messages, tools, false) }, { timeoutMs: DEFAULT_LLM_TIMEOUT_MS, signal });
     if (!resp.ok) throw this.fail(resp.status, resp.text);
     const data = this.parseOrThrow(resp.text);
     if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));

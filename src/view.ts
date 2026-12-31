@@ -17,6 +17,7 @@ import { isPdfView, extractPdfBlocks, extractStoredPdf, pdfGoToPage } from "./pd
 import { saveConversationToNote } from "./notes";
 import { webSearch, webFetch } from "./websearch";
 import { assertSafePublicUrl } from "./net";
+import { renderPdfPageToPng } from "./ai-reader/latex/compiler";
 
 export const VIEW_TYPE = "ai-reader-view";
 const HISTORY_PAGE_SIZE = 24;
@@ -813,14 +814,16 @@ export class AIReaderView extends ItemView {
       const ctx = extra + (opts.broad ? buildContextBounded(blocks, remaining) : buildRetrievedContext(blocks, text, remaining));
       meta.ctxChars = ctx.length;
       this.setStatus("生成中…", "busy");
-      const sumNote = await this.compactHistory(id, contextHistory);
+      const sumNote = await this.compactHistory(id, contextHistory, controller.signal);
       ensureCurrent();
       const deep = this.plugin.deepRead;
+      const pdfVision = source.kind === "pdf" && this.supportsVision();
       const webNote = this.serperOn()
         ? "需要文档之外的背景、最新进展、术语或相关工作时，可用 web_search 联网搜索、web_fetch 抓取网页正文。"
         : "需要抓取某个网页正文时可用 web_fetch。";
+      const pdfVisionNote = pdfVision ? "view_pdf_page 渲染并视觉识读 PDF 指定页（检查图表、表格、公式和版面排版）；" : "";
       const toolNote = "\n\n上面的正文可能是节选。你可以调用工具查阅更多内容：list_sections 看章节结构；read_section 读取某一章拿到每句 id；list_figures 列出图表；view_figure 识读某张图/表；" +
-        webNote +
+        pdfVisionNote + webNote +
         (deep ? "【深读模式】回答前请主动用 list_sections + read_section 读取所有相关章节，并对相关图/表 view_figure。" : "当注入正文不足以准确回答、或涉及具体数据/图表时，请主动调用 read_section / view_figure 查阅后再答；普通问题可直接作答。");
       const sys = this.plugin.llm.systemPrompt(ctx, this.lang()) + toolNote + (sumNote ? "\n\n【早期对话要点】\n" + sumNote : "");
       const messages: ChatMessage[] = [{ role: "system", content: sys }, ...contextHistory.slice(sumNote ? this.plugin.histSummary.get(id)?.count ?? 0 : -20)
@@ -828,13 +831,15 @@ export class AIReaderView extends ItemView {
       messages.push({ role: "user", content: text });
 
       const fmt = this.plugin.llm.fmt();
-      const tools = toolSchemas(fmt, { serper: this.serperOn(), highlight: false });
+      const tools = toolSchemas(fmt, { serper: this.serperOn(), highlight: false, pdfVision });
       let tc: ToolCtx | undefined;
       let trace: ReturnType<AIReaderView["createToolTrace"]>;
       let answerEl = bubble.createDiv("air-answer");
       let full = "";
+      let exhaustedTools = false;
       const MAX_ROUNDS = deep ? 16 : 8;
       for (let round = 0; round < MAX_ROUNDS && !this.cancel; round++) {
+        if (round > 0) trimOldToolOutputs(messages);
         const turnEl = answerEl;
         const preview = new StreamPreview(turnEl, controller.signal, () => this.scrollLatest());
         const res = await this.plugin.llm.streamAnswer(messages, tools, delta => {
@@ -869,14 +874,34 @@ export class AIReaderView extends ItemView {
           answerEl = bubble.createDiv("air-answer");
           partial = "";
           this.scrollLatest();
+          if (round === MAX_ROUNDS - 1) exhaustedTools = true;
           continue;
         }
         full = res.text || ""; break;
       }
 
+      if (!full.trim() && exhaustedTools && !this.cancel) {
+        this.setStatus("正在汇总结果…", "busy");
+        trimOldToolOutputs(messages);
+        const nudge = "已达到工具调用轮次上限。请不再调用任何工具，直接基于前面已收集的所有正文与工具结果，综合给出完整、准确的最终回答。";
+        const lastMsg = messages[messages.length - 1];
+        if (fmt === "anthropic" && lastMsg?.role === "user" && Array.isArray(lastMsg.content)) {
+          lastMsg.content = [...lastMsg.content, { type: "text", text: nudge }];
+        } else {
+          messages.push({ role: "user", content: nudge });
+        }
+        const synth = await this.plugin.llm.callLLM(messages, controller.signal);
+        ensureCurrent();
+        full = synth || "";
+        partial = full;
+      }
+
       bubble.removeClass("air-streaming");
       ensureCurrent();
       if (!full.trim()) throw new Error("模型没有返回正文。");
+      if (meta?.finishReason === "length") {
+        full += "\n\n> *(回复因达到长度上限被截断，可发送「继续」补全)*";
+      }
       const answer = response(full);
       commit(answer);
       if (answer.evidence && !source.blocks) {
@@ -934,8 +959,18 @@ export class AIReaderView extends ItemView {
   }
 
   // --------------------------------------------------------------- tool ctx
+  private supportsVision(): boolean {
+    const fmt = this.plugin.llm.fmt();
+    if (fmt === "anthropic") return true;
+    const m = (this.plugin.settings.model || "").toLowerCase();
+    if (!m) return false;
+    if (/(deepseek-(chat|reasoner|coder|r1|v3)|gpt-3\.5|o1-mini|text-embedding|bge-|whisper|tts-)/i.test(m)) return false;
+    return /(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-turbo|gpt-4-vision|o1|o3|o4|claude|gemini|vision|vl|pixtral|llava|glm-4v|glm-4\.5v|internvl|minicpm-v|cogvlm|qwen2\.5-vl|qwen3-vl|step-1v)/i.test(m);
+  }
+
   private buildToolCtx(source: SourceDoc, blocks: Block[], allowWrite = false, signal?: AbortSignal): ToolCtx {
     const byId = indexBlocks(blocks);
+    const canViewPdf = source.kind === "pdf" && this.supportsVision();
     return {
       sections: buildSections(blocks), byId, blocks,
       reads: 0,
@@ -950,6 +985,23 @@ export class AIReaderView extends ItemView {
         const vm = this.plugin.llm.buildVisionMessages(this.plugin.llm.fmt(), this.lang(), "请详细描述这张" + figKind(block.type) + "展示的内容、坐标轴/变量、关键趋势与结论。", uri);
         return await this.plugin.llm.callLLM(vm, signal);
       },
+      renderPdfPage: canViewPdf ? async (page: number): Promise<string | null> => {
+        try {
+          const adapter: any = this.app.vault.adapter;
+          if (!adapter || typeof adapter.getFullPath !== "function") return null;
+          const absPath = adapter.getFullPath(source.file.path);
+          if (!absPath) return null;
+          const texBinPath = (this.plugin.host as any).getLatexSettings?.()?.texBinPath;
+          const rendered = await renderPdfPageToPng(absPath, page, 110, texBinPath);
+          return `data:${rendered.mimeType};base64,${rendered.base64}`;
+        } catch {
+          return null;
+        }
+      } : undefined,
+      describeImage: canViewPdf ? async (uri: string, prompt: string) => {
+        const vm = this.plugin.llm.buildVisionMessages(this.plugin.llm.fmt(), this.lang(), prompt, uri);
+        return await this.plugin.llm.callLLM(vm, signal);
+      } : undefined,
       serper: !!(this.plugin.settings.serperKey || "").trim(),
       webSearch: (q, num) => webSearch(this.plugin.settings.serperKey, q, num, signal),
       webFetch: (url) => webFetch(url, signal),
@@ -1474,7 +1526,7 @@ export class AIReaderView extends ItemView {
   }
 
   // Compact long histories into a rolling summary (ported _compactHistory).
-  private async compactHistory(id: string, hist: ChatMessage[]) {
+  private async compactHistory(id: string, hist: ChatMessage[], signal?: AbortSignal) {
     const KEEP = 12, TRIGGER = 20;
     const conversation = this.plugin.chatStore.get(id);
     const previous = this.plugin.histSummary.get(id);
@@ -1486,7 +1538,7 @@ export class AIReaderView extends ItemView {
       const summary = await this.plugin.llm.callLLM([
         {role: "system", content: "把以下对话压缩成要点笔记。保留结论、问题和偏好，省略依赖旧版原文的块编号。"},
         {role: "user", content: [previous?.text, convo].filter(Boolean).join("\n\n")},
-      ]);
+      ], signal);
       if (summary?.trim() && this.plugin.chatStore.get(id) === conversation && (this.plugin.histSummary.get(id)?.count ?? 0) <= end) {
         this.plugin.histSummary.set(id, {count: end, text: summary.trim()});
         return summary.trim();
@@ -1502,6 +1554,30 @@ export class AIReaderView extends ItemView {
   }
   activeBlocks(): Block[] { return (this.source && this.source.blocks) || []; }
   activePath(): string | null { return this.source ? this.source.path : null; }
+}
+
+const MAX_SEND_HISTORY_CHARS = 180000;
+function trimOldToolOutputs(messages: ChatMessage[]) {
+  let total = messages.reduce((sum, m) => sum + JSON.stringify(m).length, 0);
+  if (total <= MAX_SEND_HISTORY_CHARS) return;
+  const keepTail = Math.max(2, messages.length - 6);
+  for (let i = 2; i < keepTail && total > MAX_SEND_HISTORY_CHARS; i++) {
+    const m: any = messages[i];
+    if (m.role === "tool" && typeof m.content === "string" && m.content.length > 400) {
+      total -= m.content.length - 40;
+      m.content = JSON.stringify({ compacted: true });
+    } else if (m.type === "function_call_output" && typeof m.output === "string" && m.output.length > 400) {
+      total -= m.output.length - 40;
+      m.output = JSON.stringify({ compacted: true });
+    } else if (m.role === "user" && Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part.type === "tool_result" && typeof part.content === "string" && part.content.length > 400) {
+          total -= part.content.length - 40;
+          part.content = JSON.stringify({ compacted: true });
+        }
+      }
+    }
+  }
 }
 
 function arrayBufferToBase64(buf: ArrayBuffer): string {

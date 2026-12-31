@@ -19,14 +19,72 @@ export interface HttpResult {
   headers?: Record<string, string>;
 }
 
-// Non-streaming request via requestUrl (no CORS). Retries once on a thrown
-// (network) error; HTTP errors come back as a result, not a throw.
+const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
+const MAX_RETRY_DELAY_MS = 10000;
+const BASE_BACKOFF_MS = [800, 2000];
+
+function parseRetryAfterMs(headers?: Record<string, string>): number | null {
+  if (!headers) return null;
+  let raw: string | undefined;
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() === "retry-after") {
+      raw = headers[k];
+      break;
+    }
+  }
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const ms = Math.ceil(Number(trimmed) * 1000);
+    return Math.max(0, Math.min(MAX_RETRY_DELAY_MS, ms));
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    const ms = parsedDate - Date.now();
+    if (ms > 0) return Math.min(MAX_RETRY_DELAY_MS, ms);
+  }
+  return null;
+}
+
+function retryDelayMs(attempt: number, headers?: Record<string, string>): number {
+  const retryAfter = parseRetryAfterMs(headers);
+  if (retryAfter != null) return retryAfter;
+  const base = attempt < BASE_BACKOFF_MS.length
+    ? BASE_BACKOFF_MS[attempt]
+    : Math.min(MAX_RETRY_DELAY_MS, Math.round(800 * Math.pow(2.5, attempt)));
+  const jitter = Math.floor(Math.random() * Math.max(100, Math.round(base * 0.25)));
+  return Math.min(MAX_RETRY_DELAY_MS, base + jitter);
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error("已取消"));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let onAbort: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    if (signal) {
+      onAbort = () => {
+        clearTimeout(timer);
+        reject(new Error("已取消"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+// Non-streaming request via requestUrl (no CORS). Retries up to 2 times by default
+// with jittered exponential backoff (or Retry-After capped at 10s) on retryable
+// HTTP statuses (429/500/502/503/504) and transient network errors.
 export async function httpText(
   url: string,
   opts: { method?: string; headers?: Record<string, string>; body?: string },
   cfg?: { timeoutMs?: number; retries?: number; signal?: AbortSignal }
 ): Promise<HttpResult> {
-  const retries = cfg && cfg.retries != null ? cfg.retries : 1;
+  const retries = cfg && cfg.retries != null ? cfg.retries : 2;
   const timeoutMs = cfg?.timeoutMs;
   const signal = cfg?.signal;
   let lastErr: any;
@@ -34,6 +92,7 @@ export async function httpText(
     if (signal?.aborted) throw new Error("已取消");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
+    let retryWaitMs: number | null = null;
     try {
       const req = requestUrl({
         url,
@@ -52,22 +111,36 @@ export async function httpText(
           signal.addEventListener("abort", onAbort, { once: true });
         }));
       }
+      if (guards.length) req.catch(() => {});
       const resp = guards.length ? await Promise.race([req, ...guards]) : await req;
       const text = resp.text != null ? resp.text : "";
-      return {
-        ok: resp.status >= 200 && resp.status < 300,
-        status: resp.status,
-        statusText: "",
-        text,
-        headers: (resp as any).headers || undefined,
-      };
+      const headers = (resp as any).headers || undefined;
+      const ok = resp.status >= 200 && resp.status < 300;
+      if (!ok && RETRYABLE_HTTP_STATUS.has(resp.status) && attempt < retries) {
+        retryWaitMs = retryDelayMs(attempt, headers);
+      } else {
+        return {
+          ok,
+          status: resp.status,
+          statusText: "",
+          text,
+          headers,
+        };
+      }
     } catch (e) {
       lastErr = e;
       if (signal?.aborted) throw e;
-      if (attempt < retries) continue;
+      if (attempt < retries) {
+        retryWaitMs = retryDelayMs(attempt);
+      } else {
+        throw new Error("网络请求失败（已重试）：" + (lastErr && lastErr.message ? lastErr.message : lastErr));
+      }
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    }
+    if (retryWaitMs != null) {
+      await sleepWithSignal(retryWaitMs, signal);
     }
   }
   throw new Error("网络请求失败（已重试）：" + (lastErr && lastErr.message ? lastErr.message : lastErr));

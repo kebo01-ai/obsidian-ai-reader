@@ -23,6 +23,7 @@ export class McpSettings extends Modal {
     const root = this.contentEl, config = service.config;
     let folder = config.share?.folder ?? '';
     let pdf = !!config.share?.pdf;
+    let review = config.share?.review === true;
     let writeFolder = config.share?.writeFolder ?? '';
     let {local, remote, url} = config;
     let port = String(config.port), key = '', format: ClientFormat = 'json';
@@ -44,6 +45,8 @@ export class McpSettings extends Modal {
     });
     new Setting(scope).setName(ui("允许读取 PDF", "Allow PDF reading")).setDesc(ui("共享范围内的 PDF 可按文件名查找、按页读取正文。", "Clients can find shared PDFs by filename and read text by page."))
       .addToggle(t => t.setValue(pdf).onChange(v => { pdf = v; refresh(); }));
+    new Setting(scope).setName(ui("允许外部 Agent 调用本地 AI 审查", "Allow local AI review via MCP")).setDesc(ui("默认关闭。开启后，外部 Agent 可通过异步任务调用你本机配置的模型审阅文档（会消耗本机 API 额度，仅只读访问，不修改笔记）。", "Off by default. When enabled, external agents can run async reviews using your locally configured model (uses your API quota; read-only, never modifies notes)."))
+      .addToggle(t => t.setValue(review).onChange(v => { review = v; refresh(); }));
     const connections = section(ui("连接", "Connections"));
     new Setting(connections).setName(ui("本机 MCP", "Local MCP server")).addToggle(t => t.setValue(local).onChange(v => { local = v; refresh(); }));
     const portRow = new Setting(connections).setName(ui("本机端口", "Local port"))
@@ -100,7 +103,7 @@ export class McpSettings extends Modal {
         const saved = service.config;
         await service.configure({local, remote, port: Number(port), url,
           deviceKey: key || (saved.url === url ? saved.deviceKey : ''),
-          caPem: caPem === undefined ? (saved.url === url ? saved.caPem : undefined) : (caPem || undefined)}, folder, writeFolder, pdf);
+          caPem: caPem === undefined ? (saved.url === url ? saved.caPem : undefined) : (caPem || undefined)}, folder, writeFolder, pdf, saved.share?.latex !== false, review);
         caPem = undefined;
         key = '';
         keyInput.value = '';
@@ -199,7 +202,7 @@ export class McpSettings extends Modal {
       relayFields.toggle(remote);
       const saved = service.config;
       updateIndicators(service.localState, service.remoteState);
-      const ready = !!saved.share && saved.share.folder === folder && (saved.share.writeFolder ?? '') === writeFolder && !!saved.share.pdf === pdf;
+      const ready = !!saved.share && saved.share.folder === folder && (saved.share.writeFolder ?? '') === writeFolder && !!saved.share.pdf === pdf && !!saved.share.review === review;
       localRow(local, ready && saved.local && Number(port) === saved.port, service.localState);
       remoteRow(remote, ready && saved.remote && saved.url === url && (caPem === undefined || (caPem || undefined) === (saved.caPem || undefined)) && (!key || key === saved.deviceKey), service.remoteState);
       credentials.toggle(!!saved.share);

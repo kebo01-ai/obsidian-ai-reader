@@ -27,6 +27,8 @@ export interface ToolCtx {
   // platform ops:
   highlight?: (block: Block, cat: string, reason: string) => Promise<{ uid: string } | null>;
   viewFigure: (block: Block) => Promise<string>;
+  renderPdfPage?: (page: number) => Promise<string | null>;
+  describeImage?: (uri: string, prompt: string) => Promise<string>;
   serper?: boolean;
   webSearch?: (query: string, num?: number) => Promise<{ title: string; link: string; snippet: string }[]>;
   webFetch?: (url: string) => Promise<{ title: string; text: string }>;
@@ -34,7 +36,7 @@ export interface ToolCtx {
 
 // `opts.serper` gates web_search (only offered when a Serper key is set, so the
 // model doesn't waste turns on a tool it can't use). web_fetch is always on.
-export function agentTools(opts?: { serper?: boolean; highlight?: boolean }) {
+export function agentTools(opts?: { serper?: boolean; highlight?: boolean; pdfVision?: boolean }) {
   const T: any[] = [
     { name: "list_sections", description: "列出文档的章节大纲（标题、位置、文本块数）。先调用它了解结构。", parameters: { type: "object", properties: {}, required: [] } },
     { name: "read_section", description: "按章节读取原文块及其 id。跟随 nextCursor 直到 null，可读完长章节、长表和公式。", parameters: { type: "object", properties: { index: { type: "integer" }, cursor: { type: "string", description: "上次返回的 nextCursor；首次省略" } }, required: ["index"] } },
@@ -42,6 +44,9 @@ export function agentTools(opts?: { serper?: boolean; highlight?: boolean }) {
     { name: "list_figures", description: "列出文档中的图片、表格与公式（id、位置和标题）。", parameters: { type: "object", properties: {}, required: [] } },
     { name: "view_figure", description: "按 id 识读图片，或读取表格/公式原文。长原文请跟随 nextOffset 直到 null，也可用原笔记行号 line 定位。表格附 header，长表头可从 header.nextOffset 续读。", parameters: { type: "object", properties: { id: { type: "integer" }, offset: { type: "integer", minimum: 0 }, line: { type: "integer", minimum: 1 } }, required: ["id"] } },
   ];
+  if (opts?.pdfVision) {
+    T.push({ name: "view_pdf_page", description: "渲染并视觉识读 PDF 的指定页，用于检查图表、表格、公式和版面排版。page 为从 1 开始的页码，可选 focus 指定重点关注的问题。", parameters: { type: "object", properties: { page: { type: "integer", minimum: 1, description: "PDF 页码（从 1 开始）" }, focus: { type: "string", description: "可选：想重点检查的图表或排版细节" } }, required: ["page"] } });
+  }
   if (opts && opts.serper) {
     T.push({ name: "web_search", description: "联网搜索（Google via Serper）。当文档之外的背景、最新进展、术语定义、相关工作需要外部信息时使用。返回标题、链接、摘要。", parameters: { type: "object", properties: { query: { type: "string", description: "搜索关键词" }, num: { type: "integer", description: "返回条数，默认 6，最多 10" } }, required: ["query"] } });
   }
@@ -50,7 +55,7 @@ export function agentTools(opts?: { serper?: boolean; highlight?: boolean }) {
   return opts?.highlight ? T : T.filter(t => t.name !== "highlight");
 }
 
-export function toolSchemas(fmt: ApiFormat, opts?: { serper?: boolean; highlight?: boolean }) {
+export function toolSchemas(fmt: ApiFormat, opts?: { serper?: boolean; highlight?: boolean; pdfVision?: boolean }) {
   const T = agentTools(opts);
   if (fmt === "anthropic") return T.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   if (fmt === "responses") return T.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
@@ -61,6 +66,10 @@ import { locLabel } from "./source";
 
 export async function execTool(c: ToolCtx, call: { name: string; args: any }): Promise<ToolResult> {
   const name = call.name, args = call.args || {};
+  if (args && typeof args.__parseError === "string") {
+    const text = "Tool argument error: " + args.__parseError + ". Please retry with valid JSON.";
+    return { output: JSON.stringify({ error: text, text }), render: { label: name, outcome: "✕ 参数错误" } };
+  }
   if (name === "list_sections") {
     return { output: JSON.stringify(c.sections.map((s) => ({ index: s.index, title: s.title, page: s.page, blocks: s.blockIds.length }))),
       render: { label: "列出章节", outcome: "→ " + c.sections.length + " 节", bodyText: c.sections.map((s) => "[" + s.index + "] " + s.title + "  (" + s.blockIds.length + " 块)").join("\n") } };
@@ -98,6 +107,27 @@ export async function execTool(c: ToolCtx, call: { name: string; args: any }): P
       evidenceProgress(c).figures.add(b.id);
       return { output: JSON.stringify({ description: desc }), render: { label: "看图", brief: figKind(b.type) + " " + locLabel(b), outcome: "→ 已识读", bodyText: desc, jumpId: b.id } };
     } catch (e: any) { return { output: JSON.stringify({ error: String(e.message || e) }), render: { label: "看图", brief: locLabel(b), outcome: "✕ 失败" } }; }
+  }
+  if (name === "view_pdf_page") {
+    if (!c.renderPdfPage) return { output: JSON.stringify({ error: "view_pdf_page unavailable" }), render: { label: "看页", outcome: "✕ 未配置" } };
+    const page = Math.floor(Number(args.page));
+    if (!Number.isFinite(page) || page < 1) {
+      return { output: JSON.stringify({ error: "invalid page number: " + args.page }), render: { label: "看页", brief: String(args.page ?? ""), outcome: "✕ 页码无效" } };
+    }
+    try {
+      const uri = await c.renderPdfPage(page);
+      if (!uri) {
+        return { output: JSON.stringify({ error: "无法渲染第 " + page + " 页（pdftoppm 不可用或非本地 PDF 文件）" }), render: { label: "看页", brief: "p." + page, outcome: "✕ 无法渲染" } };
+      }
+      if (c.describeImage) {
+        const focus = typeof args.focus === "string" && args.focus.trim() ? " 重点关注：" + args.focus.trim() : "";
+        const prompt = "请详细描述这份 PDF 第 " + page + " 页的视觉内容，包括图表、表格、公式、关键数据以及版面排版（如溢出、重叠、对齐或可读性问题）。" + focus;
+        const desc = (await c.describeImage(uri, prompt)).trim();
+        if (!desc) throw new Error("未取得页面视觉识读结果");
+        return { output: JSON.stringify({ page, description: desc }), render: { label: "看页", brief: "p." + page, outcome: "→ 已识读", bodyText: desc } };
+      }
+      return { output: JSON.stringify({ page, image_uri: uri }), render: { label: "看页", brief: "p." + page, outcome: "→ 已渲染" } };
+    } catch (e: any) { return { output: JSON.stringify({ error: String(e.message || e) }), render: { label: "看页", brief: "p." + page, outcome: "✕ 失败" } }; }
   }
   if (name === "web_search") {
     const q = (args.query || "").trim();

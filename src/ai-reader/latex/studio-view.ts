@@ -36,7 +36,7 @@ export interface LatexStudioHost {
   saveLatexSettings(next: LatexSettings): Promise<void>;
   openMcpSettings(): void;
   openLatexSettings(): void;
-  askAi(file: TFile, prompt?: string): Promise<void>;
+  askAi(file: TFile, prompt?: string, opts?: { broad?: boolean }): Promise<void>;
 }
 
 type SidebarTab = "files" | "outline" | "search" | "history";
@@ -1328,15 +1328,39 @@ export class LatexStudioView extends FileView {
       text: ui("AI 审阅", "AI Review"),
       attr: { title: ui("在 AI 对话面板中审阅已编译的 PDF", "Review compiled PDF in AI Reader") },
     });
-    aiReviewBtn.onclick = () => {
+    aiReviewBtn.onclick = async () => {
       if (!this.activeProject) return;
       const vaultRel = this.activeProject.id === "." ? pdfName : `${this.activeProject.id}/${pdfName}`;
       const f = this.app.vault.getAbstractFileByPath(vaultRel);
-      if (f instanceof TFile) {
-        void this.host.askAi(f, "请从学术论文审稿人的视角快速审阅这篇编译后的 PDF，指出结构、表达、图表排版或论证上的主要改进建议。");
-      } else {
+      if (!(f instanceof TFile)) {
         new Notice(ui("尚未生成 PDF，请先点击编译。", "PDF not generated yet. Click Compile first."));
+        return;
       }
+      let agentsSection = "";
+      try {
+        const agents = await this.host.latexManager.readAgentsMd(this.activeProject.id);
+        if (agents.exists && agents.content?.trim()) {
+          const trimmed = agents.content.trim();
+          const clipped = trimmed.length > 4000 ? trimmed.slice(0, 4000) + "\n...(truncated)" : trimmed;
+          agentsSection = `\n\n【项目写作规范 / AGENTS.md】\n请严格遵循以下项目约定进行审阅：\n${clipped}`;
+        }
+      } catch {
+        // Ignore if AGENTS.md cannot be read
+      }
+      const structuredReviewPrompt = [
+        "请以顶会学术审稿人的视角，对这篇编译后的 PDF 进行结构化同行评审，按以下五个部分输出：",
+        "1. **Summary（核心摘要）**：用 2-4 句话概括研究问题、核心方法与主要结论。",
+        "2. **Strengths（主要优点）**：列出 3-5 条具体亮点。",
+        "3. **Major Issues（主要问题）**：指出方法、实验、论证、逻辑或结构上的关键缺陷，并给出可执行的修改建议。",
+        "4. **Minor Issues（次要问题与排版细节）**：指出表述、符号一致性、引用、图表标注或版面问题。",
+        "5. **Questions for Authors（给作者的问题）**：列出需要澄清的关键问题。",
+        "",
+        "审阅要求：",
+        "- 所有具体论断、批评和定位请用 `[B<id>]` 标注正文依据块，方便作者直接跳转核对。",
+        "- 如需评价图表、表格、公式或页面排版/溢出问题，请先调用 `view_pdf_page(page)` 视觉检查对应页面，切勿仅凭提取文本猜测版面或图形内容。",
+        "- 给出建设性、具体、可落地的改进建议，避免空泛评价。",
+      ].join("\n") + agentsSection;
+      void this.host.askAi(f, structuredReviewPrompt, { broad: true });
     };
 
     const openTabBtn = actions.createEl("button", { cls: "air-latex-mini-btn", text: ui("新标签打开", "Open Tab") });
@@ -1454,21 +1478,46 @@ export class LatexStudioView extends FileView {
   }
 
   private async askAiAboutDiagnostic(d: CompileDiagnostic) {
-    const targetFile = this.getActiveVaultFile();
+    let targetFile: TFile | null = null;
+    if (d.file && this.activeProject) {
+      const diagVaultRel = this.activeProject.id === "." ? d.file : `${this.activeProject.id}/${d.file}`;
+      const abs = this.app.vault.getAbstractFileByPath(diagVaultRel);
+      if (abs instanceof TFile) targetFile = abs;
+    }
+    if (!targetFile) targetFile = this.getActiveVaultFile();
     if (!targetFile) {
       new Notice(ui("请先打开对应的 .tex 文件", "Open a .tex file first."));
       return;
     }
     let snippet = "";
-    if (d.line && this.editorView) {
-      const total = this.editorView.state.doc.lines;
-      const from = Math.max(1, d.line - 15);
-      const to = Math.min(total, d.line + 15);
-      const lines: string[] = [];
-      for (let i = from; i <= to; i++) {
-        lines.push(`${i}: ${this.editorView.state.doc.line(i).text}`);
+    if (d.line) {
+      if (d.file && d.file !== this.activeFileRel && this.activeProject) {
+        try {
+          const { content } = await this.host.latexManager.readRawText(this.activeProject.id, d.file);
+          const allLines = content.split(/\r?\n/);
+          const total = allLines.length;
+          if (total > 0) {
+            const from = Math.max(1, d.line - 15);
+            const to = Math.min(total, d.line + 15);
+            const lines: string[] = [];
+            for (let i = from; i <= to; i++) {
+              lines.push(`${i}: ${allLines[i - 1]}`);
+            }
+            snippet = `\n\n相关源码片段（${d.file} 第 ${from}-${to} 行）：\n\`\`\`latex\n${lines.join("\n")}\n\`\`\``;
+          }
+        } catch {
+          // Ignore if error file cannot be read
+        }
+      } else if (this.editorView) {
+        const total = this.editorView.state.doc.lines;
+        const from = Math.max(1, d.line - 15);
+        const to = Math.min(total, d.line + 15);
+        const lines: string[] = [];
+        for (let i = from; i <= to; i++) {
+          lines.push(`${i}: ${this.editorView.state.doc.line(i).text}`);
+        }
+        snippet = `\n\n相关源码片段（${this.activeFileRel ?? targetFile.name} 第 ${from}-${to} 行）：\n\`\`\`latex\n${lines.join("\n")}\n\`\`\``;
       }
-      snippet = `\n\n相关源码片段（${this.activeFileRel ?? targetFile.name} 第 ${from}-${to} 行）：\n\`\`\`latex\n${lines.join("\n")}\n\`\`\``;
     }
     const prompt = `LaTeX 编译报错：${d.file ? d.file + (d.line ? ":" + d.line : "") + " — " : ""}${d.message}${snippet}\n\n请诊断报错原因并给出最小修改建议。`;
     await this.host.askAi(targetFile, prompt);
