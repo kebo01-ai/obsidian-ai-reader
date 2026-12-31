@@ -17,7 +17,8 @@ const JOB_TTL_MS = 15 * 60 * 1000;
 const QUICK_MAX_CHARS = 60_000;
 const QUICK_TIMEOUT_MS = 90_000;
 const DEEP_MAX_ROUNDS = 8;
-const DEEP_TIMEOUT_MS = 180_000;
+const DEEP_TIMEOUT_MS = 300_000;
+const DEEP_SYNTHESIS_RESERVE_MS = 45_000;
 const MAX_RUBRIC_CHARS = 2_000;
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_PDF_BYTES = 32 * 1024 * 1024;
@@ -432,7 +433,12 @@ export class ReviewJobManager {
       throw new Error("REVIEW_UNAVAILABLE: local AI model API key is not configured");
     }
     if (this.activeCount() >= MAX_CONCURRENT_REVIEWS) {
-      throw new Error("REVIEW_BUSY: another document review is already running");
+      const active = Array.from(this.jobs.values()).find(j => j.status === "running" || j.status === "queued");
+      throw new Error(
+        active
+          ? `REVIEW_BUSY: another document review is already running (active_job_id=${active.id}, path="${active.path}", elapsed_ms=${Date.now() - active.startedAt}). Call get_review_result(job_id="${active.id}") to inspect or cancel=true to abort it.`
+          : "REVIEW_BUSY: another document review is already running"
+      );
     }
     const mode: "quick" | "deep" = args.mode === "deep" ? "deep" : "quick";
     const rubric = args.rubric?.trim();
@@ -518,7 +524,7 @@ export class ReviewJobManager {
         ];
         rawMarkdown = await this.reader.llm.callLLM(messages, runController.signal);
       } else {
-        rawMarkdown = await this.runDeepReview(job, blocks, systemPrompt, runController.signal);
+        rawMarkdown = await this.runDeepReview(job, blocks, systemPrompt, runController.signal, job.startedAt + timeoutMs);
       }
 
       if (runController.signal.aborted) {
@@ -590,7 +596,8 @@ export class ReviewJobManager {
     job: ReviewJob,
     blocks: Block[],
     systemPrompt: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    deadlineMs: number
   ): Promise<string> {
     const llm = this.reader.llm;
     const fmt = llm.fmt();
@@ -630,6 +637,7 @@ export class ReviewJobManager {
     let lastText = "";
     for (let round = 1; round <= DEEP_MAX_ROUNDS; round++) {
       if (signal.aborted) break;
+      if (round > 1 && deadlineMs - Date.now() <= DEEP_SYNTHESIS_RESERVE_MS) break;
       job.progress = `deep review round ${round}/${DEEP_MAX_ROUNDS}`;
       job.updatedAt = Date.now();
 
@@ -662,6 +670,7 @@ export class ReviewJobManager {
         if (turn.text && turn.text.includes("```json")) return turn.text;
         break;
       }
+      if (deadlineMs - Date.now() <= DEEP_SYNTHESIS_RESERVE_MS) break;
     }
 
     if (signal.aborted) return lastText;
