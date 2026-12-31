@@ -1,5 +1,5 @@
 import { execFile } from "child_process";
-import { access, readdir, readFile, stat, unlink } from "fs/promises";
+import { access, readdir, readFile, rename, stat, unlink } from "fs/promises";
 import { homedir } from "os";
 import { basename, dirname, extname, join } from "path";
 import { promisify } from "util";
@@ -272,20 +272,36 @@ export function parseLatexLog(logText: string): CompileDiagnostic[] {
   return diagnostics;
 }
 
+export function resolveOutputStem(projectDir: string, mainFile: string, outputName?: string): string {
+  const baseName = basename(mainFile);
+  const texStem = baseName.slice(0, baseName.length - extname(baseName).length) || "main";
+  const candidate = (outputName?.trim() || basename(projectDir)).replace(/\.pdf$/i, "");
+  const cleaned = candidate
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/^\.+|\.+$/g, "")
+    .trim();
+  return cleaned || texStem;
+}
+
 export async function compileLatexProject(
   projectDir: string,
   mainFile: string,
   engine: LatexEngine,
   customBinDir?: string,
-  timeoutMs = 120000
+  timeoutMs = 120000,
+  outputName?: string
 ): Promise<CompileResult> {
   const started = Date.now();
   const env = buildTexEnv(customBinDir);
   const mainAbs = join(projectDir, mainFile);
   const workDir = dirname(mainAbs);
   const baseName = basename(mainFile);
-  const stem = baseName.slice(0, baseName.length - extname(baseName).length);
-  const pdfRel = join(dirname(mainFile), stem + ".pdf").replace(/^\.\//, "");
+  const texStem = baseName.slice(0, baseName.length - extname(baseName).length);
+  const outputStem = resolveOutputStem(projectDir, mainFile, outputName);
+  const useJobname = engine !== "tectonic" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(outputStem);
+  const activeStem = useJobname ? outputStem : texStem;
+  const pdfRel = join(dirname(mainFile), outputStem + ".pdf").replace(/^\.\//, "");
   const pdfAbs = join(projectDir, pdfRel);
 
   const latexmkBin = engine !== "tectonic" ? await findBinary("latexmk", customBinDir) : null;
@@ -308,6 +324,7 @@ export async function compileLatexProject(
 
   let cmd: string;
   let args: string[];
+  const jobnameArgs = useJobname ? [`-jobname=${outputStem}`] : [];
   if (engine === "tectonic") {
     cmd = engineBin;
     args = ["-X", "compile", baseName, "--synctex", "--keep-logs"];
@@ -317,10 +334,10 @@ export async function compileLatexProject(
       engine === "lualatex" ? "-lualatex" :
       "-pdf";
     cmd = latexmkBin;
-    args = [engineFlag, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", baseName];
+    args = [engineFlag, ...jobnameArgs, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", baseName];
   } else {
     cmd = engineBin;
-    args = ["-interaction=nonstopmode", "-file-line-error", "-synctex=1", baseName];
+    args = [...jobnameArgs, "-interaction=nonstopmode", "-file-line-error", "-synctex=1", baseName];
   }
 
   const runStep = async (stepCmd: string, stepArgs: string[]): Promise<{ ok: boolean; output: string; error: string }> => {
@@ -350,13 +367,13 @@ export async function compileLatexProject(
   if (engine !== "tectonic" && !latexmkBin) {
     const mainSource = await readFile(mainAbs, "utf8").catch(() => "");
     const strippedMain = mainSource.replace(/(^|[^\\])%.*/gm, "$1");
-    const auxContent = await readFile(join(workDir, stem + ".aux"), "utf8").catch(() => "");
+    const auxContent = await readFile(join(workDir, activeStem + ".aux"), "utf8").catch(() => "");
     const needsBibtex = /\\bibliography\s*\{/.test(strippedMain) || /\\bibdata\s*\{/.test(auxContent);
 
     if (needsBibtex) {
       const bibtexBin = await findBinary("bibtex", customBinDir);
       if (bibtexBin) {
-        const bibRes = await runStep(bibtexBin, [stem]);
+        const bibRes = await runStep(bibtexBin, [activeStem]);
         if (bibRes.output) combinedOutput += "\n--- bibtex ---\n" + bibRes.output;
       }
       // Second engine pass to incorporate bibliography entries
@@ -366,7 +383,7 @@ export async function compileLatexProject(
       execError = pass2.error;
 
       // Third pass if cross-references or citations still need resolution
-      const logAfterPass2 = await readFile(join(workDir, stem + ".log"), "utf8").catch(() => pass2.output);
+      const logAfterPass2 = await readFile(join(workDir, activeStem + ".log"), "utf8").catch(() => pass2.output);
       if (/Rerun to get cross-references right|Label\(s\) may have changed|Citation .* undefined/i.test(logAfterPass2)) {
         const pass3 = await runStep(cmd, args);
         if (pass3.output) combinedOutput += "\n--- pass 3 ---\n" + pass3.output;
@@ -374,7 +391,7 @@ export async function compileLatexProject(
         execError = pass3.error;
       }
     } else if (exitOk) {
-      const logAfterPass1 = await readFile(join(workDir, stem + ".log"), "utf8").catch(() => pass1.output);
+      const logAfterPass1 = await readFile(join(workDir, activeStem + ".log"), "utf8").catch(() => pass1.output);
       if (/Rerun to get cross-references right|Label\(s\) may have changed/i.test(logAfterPass1)) {
         const pass2 = await runStep(cmd, args);
         if (pass2.output) combinedOutput += "\n--- pass 2 ---\n" + pass2.output;
@@ -387,10 +404,22 @@ export async function compileLatexProject(
   // Prefer reading the .log file if produced for complete diagnostics
   let logContent = combinedOutput;
   try {
-    const logFile = await readFile(join(workDir, stem + ".log"), "utf8");
+    const logFile = await readFile(join(workDir, activeStem + ".log"), "utf8");
     if (logFile) logContent = logFile;
   } catch {
     // fallback to stdout/stderr
+  }
+
+  // For tectonic or non-ASCII project names where -jobname wasn't passed, rename built PDF & SyncTeX to <outputStem>
+  if (!useJobname && outputStem !== texStem) {
+    const builtPdf = join(workDir, texStem + ".pdf");
+    try {
+      const builtStat = await stat(builtPdf);
+      if (builtStat.size > 0) {
+        await rename(builtPdf, pdfAbs);
+        await rename(join(workDir, texStem + ".synctex.gz"), join(workDir, outputStem + ".synctex.gz")).catch(() => {});
+      }
+    } catch { /* no built pdf */ }
   }
 
   const diagnostics = parseLatexLog(logContent);

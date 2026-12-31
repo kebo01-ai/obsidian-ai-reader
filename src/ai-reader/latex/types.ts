@@ -4,12 +4,14 @@ export interface LatexProjectMeta {
   mainFile?: string;
   engine?: LatexEngine;
   autoCompile?: boolean;
+  outputName?: string;
 }
 
 export interface LatexProject {
   id: string; // Vault-relative folder path (e.g. "Papers/VeriForge") or "." for vault root
   name: string;
   main_file: string;
+  pdf_file?: string; // Project-relative compiled PDF path (defaults to "<name>.pdf")
   engine: LatexEngine;
   updated_at: string;
   has_agents_md: boolean;

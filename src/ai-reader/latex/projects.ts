@@ -7,6 +7,7 @@ import {
   cleanAuxFiles as cleanCompilerAuxFiles,
   compileLatexProject,
   renderPdfPageToPng,
+  resolveOutputStem,
   synctexForward,
   synctexInverse,
 } from "./compiler";
@@ -302,10 +303,12 @@ export class LatexProjectManager {
       const files = await this.collectFiles(dir, id, "", 0);
       const latestMtime = files.reduce((max, f) => (f.mtime > max ? f.mtime : max), "");
       const hasAgents = files.some(f => !f.is_dir && /^(agents|claude)\.md$/i.test(f.path));
+      const pdfRel = await this.resolveCompiledPdf(dir, mainFile, meta);
       projects.push({
         id,
         name: id === "." ? basename(rootReal) : basename(id),
         main_file: mainFile,
+        pdf_file: pdfRel,
         engine: meta.engine || "pdflatex",
         updated_at: latestMtime || new Date().toISOString(),
         has_agents_md: hasAgents,
@@ -678,6 +681,25 @@ export class LatexProjectManager {
     return { project_id: id, query, matches, truncated: matches.length >= limit };
   }
 
+  async resolveCompiledPdf(projectDir: string, mainFile: string, meta?: LatexProjectMeta): Promise<string> {
+    const outputStem = resolveOutputStem(projectDir, mainFile, meta?.outputName);
+    const preferredRel = join(dirname(mainFile), outputStem + ".pdf").replace(/^\.\//, "");
+    try {
+      await stat(join(projectDir, preferredRel));
+      return preferredRel;
+    } catch { /* fall back to legacy <texStem>.pdf if present */ }
+    const baseName = basename(mainFile);
+    const texStem = baseName.slice(0, baseName.length - extname(baseName).length);
+    const legacyRel = join(dirname(mainFile), texStem + ".pdf").replace(/^\.\//, "");
+    if (legacyRel !== preferredRel) {
+      try {
+        await stat(join(projectDir, legacyRel));
+        return legacyRel;
+      } catch { /* prefer <projectName>.pdf as default display name */ }
+    }
+    return preferredRel;
+  }
+
   async compileProject(
     projectId: string,
     opts?: { engine?: LatexEngine; mainFile?: string; author?: string },
@@ -690,7 +712,7 @@ export class LatexProjectManager {
     if (opts?.engine || opts?.mainFile) {
       await this.writeProjectMeta(dir, { ...meta, engine, mainFile });
     }
-    const result = await compileLatexProject(dir, mainFile, engine, this.getTexBinPath());
+    const result = await compileLatexProject(dir, mainFile, engine, this.getTexBinPath(), undefined, meta.outputName);
     if (result.ok) {
       const snap = await createSnapshot(
         dir,
@@ -707,22 +729,22 @@ export class LatexProjectManager {
     const { id, dir } = await this.resolveProjectDir(projectId, scope, false);
     const meta = await this.readProjectMeta(dir);
     const mainFile = await this.detectMainFile(dir, meta);
-    const stem = mainFile.slice(0, mainFile.length - extname(mainFile).length);
-    const pdfAbs = join(dir, stem + ".pdf");
+    const pdfRel = await this.resolveCompiledPdf(dir, mainFile, meta);
+    const pdfAbs = join(dir, pdfRel);
     try {
       await stat(pdfAbs);
     } catch {
-      throw Error(`PDF_NOT_FOUND: Compiled PDF "${stem}.pdf" not found. Run compile_project first.`);
+      throw Error(`PDF_NOT_FOUND: Compiled PDF "${pdfRel}" not found. Run compile_project first.`);
     }
     const rendered = await renderPdfPageToPng(pdfAbs, page, dpi, this.getTexBinPath());
-    return { project_id: id, pdf_path: stem + ".pdf", ...rendered };
+    return { project_id: id, pdf_path: pdfRel, ...rendered };
   }
 
   async forwardSync(projectId: string, texRelPath: string, line: number, col = 1) {
     const { dir } = await this.resolveProjectDir(projectId);
     const meta = await this.readProjectMeta(dir);
     const mainFile = await this.detectMainFile(dir, meta);
-    const pdfRel = mainFile.slice(0, mainFile.length - extname(mainFile).length) + ".pdf";
+    const pdfRel = await this.resolveCompiledPdf(dir, mainFile, meta);
     return synctexForward(dir, pdfRel, texRelPath, line, col, this.getTexBinPath());
   }
 
@@ -730,7 +752,7 @@ export class LatexProjectManager {
     const { dir } = await this.resolveProjectDir(projectId);
     const meta = await this.readProjectMeta(dir);
     const mainFile = await this.detectMainFile(dir, meta);
-    const pdfRel = mainFile.slice(0, mainFile.length - extname(mainFile).length) + ".pdf";
+    const pdfRel = await this.resolveCompiledPdf(dir, mainFile, meta);
     return synctexInverse(dir, pdfRel, page, x, y, this.getTexBinPath());
   }
 

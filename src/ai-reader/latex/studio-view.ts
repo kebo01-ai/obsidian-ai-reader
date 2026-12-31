@@ -534,8 +534,8 @@ export class LatexStudioView extends FileView {
     if (target) await this.openProjectFile(target);
 
     // Try loading existing compiled PDF if present
-    const stem = proj.main_file.slice(0, proj.main_file.length - extname(proj.main_file).length);
-    await this.loadPdfPreview(stem + ".pdf");
+    const pdfRel = proj.pdf_file || (proj.main_file.slice(0, proj.main_file.length - extname(proj.main_file).length) + ".pdf");
+    await this.loadPdfPreview(pdfRel);
     this.renderPdfHeader();
     if (this.sidebarTab === "search") {
       this.renderSearchTab();
@@ -1259,6 +1259,7 @@ export class LatexStudioView extends FileView {
       if (!res.ok) this.showLogs = true;
       this.renderLogsPanel();
       if (res.pdf_path) {
+        if (this.activeProject) this.activeProject.pdf_file = res.pdf_path;
         await this.loadPdfPreview(res.pdf_path, undefined, true);
       }
       this.renderPdfHeader();
@@ -1292,7 +1293,7 @@ export class LatexStudioView extends FileView {
   private renderPdfHeader() {
     this.pdfHeaderEl.empty();
     const main = this.activeProject?.main_file || "main.tex";
-    const pdfName = main.slice(0, main.length - extname(main).length) + ".pdf";
+    const pdfName = this.activeProject?.pdf_file || (main.slice(0, main.length - extname(main).length) + ".pdf");
     this.pdfHeaderEl.createSpan({ cls: "air-latex-editor-path", text: `PDF · ${pdfName}` });
     const actions = this.pdfHeaderEl.createDiv("air-latex-header-actions");
 
@@ -1546,8 +1547,8 @@ export class LatexStudioView extends FileView {
       new Notice(ui("SyncTeX 跳转失败：", "SyncTeX jump failed: ") + (res.error || "no match"));
       return;
     }
-    const stem = this.activeProject.main_file.slice(0, this.activeProject.main_file.length - extname(this.activeProject.main_file).length);
-    await this.loadPdfPreview(stem + ".pdf", res.page);
+    const pdfRel = this.activeProject.pdf_file || (this.activeProject.main_file.slice(0, this.activeProject.main_file.length - extname(this.activeProject.main_file).length) + ".pdf");
+    await this.loadPdfPreview(pdfRel, res.page);
     new Notice(ui(`已跳转到 PDF 第 ${res.page} 页`, `Jumped to PDF page ${res.page}`));
   }
 
